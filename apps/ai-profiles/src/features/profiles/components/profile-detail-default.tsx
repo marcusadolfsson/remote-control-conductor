@@ -6,7 +6,6 @@ import { Suspense, useState } from 'react'
 import { PaneLayout } from '@/components/pane-layout'
 import { LocalRcServers } from '@/features/remote/components/local-rc-servers'
 import { ProfileRemoteControl } from '@/features/remote/components/profile-remote-control'
-import { SessionsPanel } from '@/features/sessions/components/sessions-panel'
 import { appSpecs } from '@/lib/app-registry'
 import { useAppState } from '@/lib/app-state/use-app-state'
 import { copyToClipboard, openDefaultGui, profilePaths } from '@/lib/commands'
@@ -19,7 +18,6 @@ import { ProfileDetailInfo } from './profile-detail-info'
 import { ProfileDetailMigrateAction } from './profile-detail-migrate-action'
 import { ProfileDetailOverflowMenu, ProfileDetailOverflowMenuFallback } from './profile-detail-overflow-menu'
 import { ProfileDetailSurfacesPanel } from './profile-detail-surfaces-panel'
-import { ProfileDetailUsageCard } from './profile-detail-usage-card'
 import { RenameDefaultProfileDialog } from './rename-default-profile-dialog'
 import { useGuiLaunch } from './use-gui-launch'
 
@@ -29,7 +27,7 @@ type Props = {
 }
 
 /**
- * The stock-install pane. Same header, usage panel, and surfaces panel as a
+ * The stock-install pane. Same header and surfaces panel as a
  * managed profile — what differs is only what this entry can do, expressed
  * by which slots get filled:
  *
@@ -40,9 +38,6 @@ type Props = {
  *   install under management is this entry's one unique action;
  * - the terminal row carries the plain CLI binary, not a `claude-<slug>`
  *   wrapper, because no wrapper exists.
- *
- * Usage renders unchanged: a stock install signs in like any other and has
- * the same quota to show.
  */
 export function DefaultProfileDetail({ entry, onMigrate }: Props) {
   const [actionError, setActionError] = useState<string | null>(null)
@@ -57,7 +52,6 @@ export function DefaultProfileDetail({ entry, onMigrate }: Props) {
   const launch = useGuiLaunch()
   return (
     <PaneLayout
-      aside={<SessionsPanel key={entry.id} profileId={entry.id} app={entry.app} />}
       header={
         <ProfileDetailHeader
           name={entry.customName ?? displayName}
@@ -91,11 +85,7 @@ export function DefaultProfileDetail({ entry, onMigrate }: Props) {
         />
       }
     >
-      <ProfileDetailUsageCard app={entry.app} profileId={entry.id} cliEnabled={entry.surfaces.cli} />
-
-      {/* Stacked, the sessions card follows 14px below, as the cards above
-          space themselves; beside it, this ends the column. */}
-      <div className="mb-3.5 pane-wide:mb-6">
+      <div className="mb-6">
         <Suspense key={entry.id} fallback={<DefaultSurfaces entry={entry} launch={launch} onError={setActionError} />}>
           <ResolvedDefaultSurfaces entry={entry} launch={launch} onError={setActionError} />
         </Suspense>

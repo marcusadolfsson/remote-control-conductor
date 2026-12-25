@@ -118,9 +118,6 @@ pub fn install_everywhere() -> AppResult<Vec<Installed>> {
     let claude = crate::deps::resolve_cli_binary_path("claude");
     let mut installed = Vec::new();
     for local in local_entries()? {
-        if local.app != AppKind::Claude {
-            continue;
-        }
         let paths = crate::profiles::paths(&local.profile.id)?;
         let stock = AppKind::from_default_id(&local.profile.id).is_some();
         let desktop = local.desktop.then(|| {

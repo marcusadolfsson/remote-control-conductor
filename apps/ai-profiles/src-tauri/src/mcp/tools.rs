@@ -3,13 +3,7 @@
 //! The tools: each a thin call into what the app's own commands call, with
 //! names in and compact JSON out.
 
-use std::collections::HashMap;
-
-use conductor_core::api::{Decision, MemoryAction, Side};
-use conductor_core::api::{
-    NewSessionRequest, RemoteSession, TransferMemoryFile, TransferRequest as RemoteTransferRequest,
-    WindowKey,
-};
+use conductor_core::api::{RcServer, RemoteSession, StartRcServerRequest, WindowKey};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
@@ -22,9 +16,9 @@ use super::refs::{self, LocalProfile, SessionName, Target};
 use crate::accounts::AccountStatus;
 use crate::app_kind::AppKind;
 use crate::error::{AppError, AppResult};
+use crate::local_rc;
 use crate::remote::hosts::{HostList, RemoteHost};
 use crate::remote::{self, open_in_claude, secrets};
-use crate::sessions;
 
 /// What a tool hands back: JSON for Claude, or a sentence saying why not.
 type Outcome = Result<Value, String>;
@@ -33,14 +27,13 @@ type Outcome = Result<Value, String>;
 const HOST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
 
 const INSTRUCTIONS: &str = "\
-Remote Control Conductor manages Claude accounts on this Mac (profiles) and Claude Code accounts on paired \
-Linux hosts, where sessions run in tmux with Remote Control on. Start with list_profiles. A \
-profile on this Mac is named by its name (\"Marcus1\"); an account on a host is written \
-host/account (\"xjopa1/marcus1\"). A session is named by its id, an id prefix of 8+ characters, \
-or its exact title. To put a profile on another account (personal, work, a client's), \
-switch_account (then finish_sign_in) signs the whole profile in as it: nothing moves, its sessions resume. \
-Moves stay within this Mac or within one host. Before move_session, call plan_move: on a host, \
-every memory note both sides changed needs a decision; on this Mac the destination keeps its own.";
+Remote Control Conductor runs Claude Code Remote Control servers (`claude remote-control` in a \
+folder, in tmux) on this Mac and on paired Linux hosts, so the Claude apps can start sessions in \
+those folders. Start with list_profiles. A profile on this Mac is named by its name (\"Marcus1\"); \
+an account on a host is written host/account (\"xjopa1/marcus1\"). A server is named by its pid, \
+its name, or its folder. list_rc_servers shows each server with the sessions it serves; a session \
+is named by its id, an id prefix of 8+ characters, or its exact title. To put a profile on a host \
+on another account, switch_account (then finish_sign_in) signs it in as that account.";
 
 #[derive(Clone)]
 pub struct AiProfiles {
@@ -64,15 +57,6 @@ pub struct ProfileParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
-pub struct ListSessionsParams {
-    /// A profile on this Mac ("Marcus1"), or an account on a host ("xjopa1/marcus1").
-    pub profile: String,
-    /// List archived sessions instead of the live ones.
-    #[serde(default)]
-    pub archived: bool,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
 pub struct HostParams {
     /// A paired host, by its label or host name ("xjopa1").
     pub host: String,
@@ -88,32 +72,33 @@ pub struct FoldersParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SessionParams {
-    /// A profile on this Mac ("Marcus1"), or an account on a host ("xjopa1/marcus1").
+    /// An account on a host ("xjopa1/marcus1").
     pub profile: String,
     /// The session's id, an id prefix of 8+ characters, or its exact title.
     pub session: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
-pub struct NewSessionParams {
-    /// An account on a host ("xjopa1/marcus1").
+pub struct StartServerParams {
+    /// A profile on this Mac ("Marcus1"), or an account on a host ("xjopa1/marcus1").
     pub profile: String,
-    /// The folder on the host to start in, absolute or ~-relative.
+    /// The folder its sessions start in, absolute or ~-relative.
     pub folder: String,
-    /// The session's name, shown in Remote Control and tmux. The folder's name when left out.
+    /// What the Claude apps call it. The folder's name when left out.
     pub name: Option<String>,
-    /// Answer Claude's "do you trust this folder?" for it. Remote Control can't connect until it's answered. Default true.
+    /// Give each session a git worktree of its own instead of the folder itself. The folder must be a git repository. Default false.
+    #[serde(default)]
+    pub worktree: bool,
+    /// Answer Claude's "do you trust this folder?" for it. It can't connect until that's answered. Default true.
     pub trust_folder: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
-pub struct RenameParams {
-    /// An account on a host ("xjopa1/marcus1").
+pub struct ServerParams {
+    /// A profile on this Mac ("Marcus1"), or an account on a host ("xjopa1/marcus1").
     pub profile: String,
-    /// The session's id, an id prefix of 8+ characters, or its exact title.
-    pub session: String,
-    /// The new name.
-    pub name: String,
+    /// The server: its pid, its name, or its folder.
+    pub server: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -127,10 +112,10 @@ pub enum KeyParam {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SendKeysParams {
-    /// An account on a host ("xjopa1/marcus1").
+    /// A profile on this Mac ("Marcus1"), or an account on a host ("xjopa1/marcus1").
     pub profile: String,
-    /// The session's id, an id prefix of 8+ characters, or its exact title. It must be running.
-    pub session: String,
+    /// The server: its pid, its name, or its folder. It must run in a window this app or the host started.
+    pub server: String,
     /// What to send, in order.
     pub keys: Vec<KeyParam>,
 }
@@ -145,139 +130,16 @@ pub struct FinishSignInParams {
     pub code: String,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
-pub struct PlanMoveParams {
-    /// Where the session is now: a profile on this Mac, or an account on a host.
-    pub profile: String,
-    /// The session's id, an id prefix of 8+ characters, or its exact title.
-    pub session: String,
-    /// Where it goes: another profile on this Mac, or another account on the same host ("marcus2" or "xjopa1/marcus2").
-    pub to: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum Pick {
-    /// The note as the source has it.
-    Source,
-    /// The note as the destination has it.
-    Destination,
-    /// Whichever side changed it last.
-    Newer,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
-#[serde(untagged)]
-pub enum MemoryChoice {
-    Pick(Pick),
-    /// Your own merge of the two texts plan_move showed.
-    Merged {
-        merged: String,
-    },
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum Afterwards {
-    /// Archive the copy left behind (compressed, can be restored). The default.
-    #[default]
-    Archive,
-    /// Delete it, once the moved copy checks out identical. Can't be undone.
-    Delete,
-    /// Keep it: both profiles list the session.
-    Keep,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-pub struct MoveParams {
-    /// Where the session is now: a profile on this Mac, or an account on a host.
-    pub profile: String,
-    /// The session's id, an id prefix of 8+ characters, or its exact title.
-    pub session: String,
-    /// Where it goes: another profile on this Mac, or another account on the same host.
-    pub to: String,
-    /// On a host: one decision per memory note plan_move lists as a conflict, by its path: "source", "destination", "newer", or {"merged": "<text>"}.
-    #[serde(default)]
-    pub memory: HashMap<String, MemoryChoice>,
-    /// What happens to the copy left behind. Default archive; on this Mac always archive.
-    #[serde(default)]
-    pub afterwards: Afterwards,
-    /// On a host: resume the session under the destination account afterwards, with Remote Control on. Default true.
-    pub resume: Option<bool>,
-    /// On this Mac: quit the Claude apps the plan says hold the session. Default false.
-    #[serde(default)]
-    pub quit_apps: bool,
-    /// Go ahead although the destination's copy is newer than the source's. Default false.
-    #[serde(default)]
-    pub replace_newer: bool,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-pub struct ArchiveParams {
-    /// A profile on this Mac, or an account on a host.
-    pub profile: String,
-    /// The session's id, an id prefix of 8+ characters, or its exact title.
-    pub session: String,
-    /// On this Mac: quit the Claude app that holds the session first. Default false.
-    #[serde(default)]
-    pub quit_app: bool,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-pub struct RestoreParams {
-    /// A profile on this Mac, or an account on a host.
-    pub profile: String,
-    /// The archived session's id, an id prefix of 8+ characters, or its title.
-    pub session: String,
-    /// On a host: which archive of it, as list_sessions with archived=true shows it. The latest when left out.
-    pub archive: Option<String>,
-    /// On this Mac: quit the Claude app that lists the session first. Default false.
-    #[serde(default)]
-    pub quit_app: bool,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-pub struct DeleteArchiveParams {
-    /// A profile on this Mac, or an account on a host.
-    pub profile: String,
-    /// The archived session's id, an id prefix of 8+ characters, or its title.
-    pub session: String,
-    /// Which archive of it, as list_sessions with archived=true shows it.
-    pub archive: String,
-}
-
 // ---- Tools ----------------------------------------------------------------
 
 #[tool_router]
 impl AiProfiles {
     #[tool(
-        description = "Every profile: the Claude and ChatGPT profiles on this Mac, with the account each is signed in to, and each paired host's Claude Code accounts with their session counts.",
+        description = "Every profile: the Claude profiles on this Mac, with the account each is signed in to, and each paired host's Claude Code accounts.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_profiles(&self) -> Result<CallToolResult, McpError> {
         reply(list_profiles().await)
-    }
-
-    #[tool(
-        description = "A profile's plan usage on this Mac: its 5-hour and weekly windows and when they reset.",
-        annotations(read_only_hint = true)
-    )]
-    async fn get_usage(
-        &self,
-        Parameters(params): Parameters<ProfileParams>,
-    ) -> Result<CallToolResult, McpError> {
-        reply(get_usage(&params.profile).await)
-    }
-
-    #[tool(
-        description = "A profile's Claude Code sessions: title, folder, when, whether it's running. On a host also its Remote Control link, whether it waits on input, and whether it waits on a restart to take an installed update (updatePending, with the installedVersion it would restart on).",
-        annotations(read_only_hint = true)
-    )]
-    async fn list_sessions(
-        &self,
-        Parameters(params): Parameters<ListSessionsParams>,
-    ) -> Result<CallToolResult, McpError> {
-        reply(list_sessions(&params.profile, params.archived).await)
     }
 
     #[tool(
@@ -292,7 +154,7 @@ impl AiProfiles {
     }
 
     #[tool(
-        description = "The folders in a folder on a host, to pick where a new session starts.",
+        description = "The folders in a folder on a host, to pick where a Remote Control server starts.",
         annotations(read_only_hint = true)
     )]
     async fn list_folders(
@@ -303,84 +165,51 @@ impl AiProfiles {
     }
 
     #[tool(
-        description = "Start a Claude Code session on a host, in its own tmux window with Remote Control on, so it shows up in the Claude apps. Reports anything it stopped at (attention), and the Remote Control name.",
-        annotations(read_only_hint = false, destructive_hint = false)
+        description = "A profile's Remote Control servers: folder, name, how sessions are placed, its claude.ai page, whether it waits on someone in its window (attention), and whether it waits on a restart to take an installed Claude Code update. On a host also the sessions each serves, with their Remote Control links.",
+        annotations(read_only_hint = true)
     )]
-    async fn new_session(
-        &self,
-        Parameters(params): Parameters<NewSessionParams>,
-    ) -> Result<CallToolResult, McpError> {
-        reply(new_session(params).await)
-    }
-
-    #[tool(
-        description = "Resume a session on a host, in tmux with Remote Control on. A running one is left as it is.",
-        annotations(read_only_hint = false, destructive_hint = false)
-    )]
-    async fn resume_session(
-        &self,
-        Parameters(params): Parameters<SessionParams>,
-    ) -> Result<CallToolResult, McpError> {
-        reply(launch(&params.profile, &params.session, Launch::Resume).await)
-    }
-
-    #[tool(
-        description = "Restart a running session on a host: it exits and comes back in the same conversation, on the Claude Code version now installed.",
-        annotations(read_only_hint = false, destructive_hint = false)
-    )]
-    async fn restart_session(
-        &self,
-        Parameters(params): Parameters<SessionParams>,
-    ) -> Result<CallToolResult, McpError> {
-        reply(launch(&params.profile, &params.session, Launch::Restart).await)
-    }
-
-    #[tool(
-        description = "Restart every running session of an account on a host that waits on a restart to take an installed Claude Code update, one at a time.",
-        annotations(read_only_hint = false, destructive_hint = false)
-    )]
-    async fn restart_outdated(
+    async fn list_rc_servers(
         &self,
         Parameters(params): Parameters<ProfileParams>,
     ) -> Result<CallToolResult, McpError> {
-        reply(restart_outdated(&params.profile).await)
+        reply(list_rc_servers(&params.profile).await)
     }
 
     #[tool(
-        description = "Stop a running session on a host: Claude exits and its tmux window closes. The conversation stays, and can be resumed.",
-        annotations(read_only_hint = false, destructive_hint = true)
-    )]
-    async fn stop_session(
-        &self,
-        Parameters(params): Parameters<SessionParams>,
-    ) -> Result<CallToolResult, McpError> {
-        reply(stop_session(&params.profile, &params.session).await)
-    }
-
-    #[tool(
-        description = "Rename a session on a host. The name follows it to Remote Control and tmux.",
+        description = "Start a Remote Control server in a folder, in tmux, so the Claude apps on any device can start sessions there. Finds the one already running in the folder instead of starting another. Reports anything it waits on (attention).",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
-    async fn rename_session(
+    async fn start_rc_server(
         &self,
-        Parameters(params): Parameters<RenameParams>,
+        Parameters(params): Parameters<StartServerParams>,
     ) -> Result<CallToolResult, McpError> {
-        reply(rename_session(params).await)
+        reply(start_rc_server(params).await)
     }
 
     #[tool(
-        description = "What a running session's tmux window shows right now, as text: to see why a session didn't start cleanly, or what it's asking.",
+        description = "Stop a Remote Control server: the Claude apps can no longer start sessions in its folder, and the sessions it serves stop answering. Starting one there again within a few hours brings them back.",
+        annotations(read_only_hint = false, destructive_hint = true)
+    )]
+    async fn stop_rc_server(
+        &self,
+        Parameters(params): Parameters<ServerParams>,
+    ) -> Result<CallToolResult, McpError> {
+        reply(stop_rc_server(&params.profile, &params.server).await)
+    }
+
+    #[tool(
+        description = "What a Remote Control server's tmux window shows right now, as text: to see why it hasn't connected, or what it's asking.",
         annotations(read_only_hint = true)
     )]
     async fn read_window(
         &self,
-        Parameters(params): Parameters<SessionParams>,
+        Parameters(params): Parameters<ServerParams>,
     ) -> Result<CallToolResult, McpError> {
-        reply(read_window(&params.profile, &params.session).await)
+        reply(read_window(&params.profile, &params.server).await)
     }
 
     #[tool(
-        description = "Type into a running session's tmux window: named keys and literal text, in order. Returns what the window shows afterwards.",
+        description = "Type into a Remote Control server's tmux window: named keys and literal text, in order. Returns what the window shows afterwards.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     async fn send_to_window(
@@ -402,7 +231,7 @@ impl AiProfiles {
     }
 
     #[tool(
-        description = "Open a profile's Claude or ChatGPT desktop app on this Mac, or bring it forward if it's running.",
+        description = "Open a profile's Claude desktop app on this Mac, or bring it forward if it's running.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn open_profile(
@@ -413,7 +242,7 @@ impl AiProfiles {
     }
 
     #[tool(
-        description = "Switch a profile on a host to another Claude account (personal, work, a client's): its running sessions stop, it signs out, and a sign-in page opens in this Mac's browser. Sign in there as the other account, then pass the code the page shows to finish_sign_in; the same sessions then resume under the new account, with Remote Control on. Nothing moves, and other profiles aren't touched.",
+        description = "Switch a profile on a host to another Claude account (personal, work, a client's): it signs out, and a sign-in page opens in this Mac's browser. Sign in there as the other account, then pass the code the page shows to finish_sign_in. Other profiles aren't touched.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     async fn switch_account(
@@ -424,7 +253,7 @@ impl AiProfiles {
     }
 
     #[tool(
-        description = "Finish a switch_account (or any sign-in on a host): hand over the code the sign-in page showed. Says which account the profile is now signed in to, and how many sessions are resuming.",
+        description = "Finish a switch_account (or any sign-in on a host): hand over the code the sign-in page showed. Says which account the profile is now signed in to.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn finish_sign_in(
@@ -432,61 +261,6 @@ impl AiProfiles {
         Parameters(params): Parameters<FinishSignInParams>,
     ) -> Result<CallToolResult, McpError> {
         reply(finish_sign_in(params).await)
-    }
-
-    #[tool(
-        description = "What moving a session to another profile would do: the files it copies or replaces, anything in the way, and apps to quit. On a host also the memory notes both sides changed (with both texts), each needing a decision in move_session; on this Mac the destination keeps its own copy of those.",
-        annotations(read_only_hint = true)
-    )]
-    async fn plan_move(
-        &self,
-        Parameters(params): Parameters<PlanMoveParams>,
-    ) -> Result<CallToolResult, McpError> {
-        reply(plan_move(params).await)
-    }
-
-    #[tool(
-        description = "Move a session to another profile on this Mac, or another account on the same host: transcript, subagents, file history and plans, with project memory merged. Anything replaced is backed up, and the copy left behind is archived. Call plan_move first.",
-        annotations(read_only_hint = false, destructive_hint = true)
-    )]
-    async fn move_session(
-        &self,
-        Parameters(params): Parameters<MoveParams>,
-    ) -> Result<CallToolResult, McpError> {
-        reply(move_session(params).await)
-    }
-
-    #[tool(
-        description = "Archive a session: take it out of the profile's list, compressed, so it can be restored later.",
-        annotations(read_only_hint = false, destructive_hint = false)
-    )]
-    async fn archive_session(
-        &self,
-        Parameters(params): Parameters<ArchiveParams>,
-    ) -> Result<CallToolResult, McpError> {
-        reply(archive_session(params).await)
-    }
-
-    #[tool(
-        description = "Restore an archived session, so the profile lists it again.",
-        annotations(read_only_hint = false, destructive_hint = false)
-    )]
-    async fn restore_session(
-        &self,
-        Parameters(params): Parameters<RestoreParams>,
-    ) -> Result<CallToolResult, McpError> {
-        reply(restore_session(params).await)
-    }
-
-    #[tool(
-        description = "Delete one archive of a session on a host for good, freeing its space. Can't be undone.",
-        annotations(read_only_hint = false, destructive_hint = true)
-    )]
-    async fn delete_archive(
-        &self,
-        Parameters(params): Parameters<DeleteArchiveParams>,
-    ) -> Result<CallToolResult, McpError> {
-        reply(delete_archive(params).await)
     }
 }
 
@@ -539,8 +313,8 @@ fn to_json(value: impl serde::Serialize) -> Outcome {
     serde_json::to_value(value).map_err(|err| err.to_string())
 }
 
-/// Run blocking work (the local session code reads and writes files, and
-/// can wait on an app to quit) off the async threads.
+/// Run blocking work (reading profiles, tmux, opening apps) off the async
+/// threads.
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> AppResult<T> + Send + 'static,
 ) -> Result<T, String> {
@@ -563,54 +337,49 @@ fn host_list() -> Result<HostList, String> {
 /// A profile on this Mac, with what `list_profiles` says about it.
 pub(super) struct LocalEntry {
     pub(super) profile: LocalProfile,
-    pub(super) app: AppKind,
     pub(super) desktop: bool,
     pub(super) cli: bool,
 }
 
-/// Every profile on this Mac: the stock installs first, as the sidebar
-/// orders them, then the managed profiles.
+/// Every Claude profile on this Mac: the stock install first, as the sidebar
+/// orders it, then the managed profiles.
 pub(super) fn local_entries() -> AppResult<Vec<LocalEntry>> {
     let names = crate::app_state::load()
         .map(|state| state.default_profile_names)
         .unwrap_or_default();
     let mut entries = Vec::new();
-    for kind in [AppKind::Claude, AppKind::Codex] {
-        let Ok(install) = crate::commands::detect_existing_install(kind) else {
-            continue;
-        };
+    if let Ok(install) = crate::commands::detect_existing_install(AppKind::Claude) {
         let (desktop, cli) = (install.gui_path.is_some(), install.cli_path.is_some());
-        if !desktop && !cli {
-            continue;
+        if desktop || cli {
+            let app_name = AppKind::Claude.spec().display_name;
+            entries.push(LocalEntry {
+                profile: LocalProfile {
+                    id: crate::app_kind::default_id(AppKind::Claude),
+                    name: names
+                        .get(&AppKind::Claude)
+                        .cloned()
+                        .unwrap_or_else(|| "Default".to_owned()),
+                    aliases: vec![
+                        format!("Default {app_name}"),
+                        app_name.to_owned(),
+                        "Default".to_owned(),
+                    ],
+                },
+                desktop,
+                cli,
+            });
         }
-        let app_name = kind.spec().display_name;
-        let name = names.get(&kind).cloned().unwrap_or_else(|| match kind {
-            AppKind::Claude => "Default".to_owned(),
-            AppKind::Codex => format!("Default ({app_name})"),
-        });
-        let mut aliases = vec![format!("Default {app_name}"), app_name.to_owned()];
-        if kind == AppKind::Claude {
-            aliases.push("Default".to_owned());
-        }
-        entries.push(LocalEntry {
-            profile: LocalProfile {
-                id: crate::app_kind::default_id(kind),
-                name,
-                aliases,
-            },
-            app: kind,
-            desktop,
-            cli,
-        });
     }
     for profile in crate::profiles::load()? {
+        if profile.app != AppKind::Claude {
+            continue;
+        }
         entries.push(LocalEntry {
             profile: LocalProfile {
                 id: profile.id.clone(),
                 name: profile.name.clone(),
                 aliases: vec![profile.slug.clone()],
             },
-            app: profile.app,
             desktop: profile.surfaces.gui,
             cli: profile.surfaces.cli,
         });
@@ -667,57 +436,6 @@ async fn remote_session(
         .expect("the session just resolved"))
 }
 
-/// The sessions of profile `profile_id` on this Mac, active and archived.
-async fn local_sessions(profile_id: &str) -> Result<sessions::SessionList, String> {
-    sessions::list_sessions(sessions::home_for(profile_id).map_err(why)?)
-        .await
-        .map_err(why)
-}
-
-/// The id of the session `reference` names among profile `profile_id`'s
-/// archived sessions, or its active ones.
-async fn local_session_id(
-    profile_id: &str,
-    reference: &str,
-    archived: bool,
-) -> Result<String, String> {
-    let all = local_sessions(profile_id).await?.sessions;
-    let names: Vec<SessionName> = all
-        .iter()
-        .filter(|session| session.archived == archived)
-        .map(|session| SessionName {
-            id: &session.id,
-            title: session.title.as_deref(),
-        })
-        .collect();
-    refs::session(reference, &names)
-}
-
-/// Pure: a host session, as the tools show it.
-fn remote_session_json(session: &RemoteSession) -> Value {
-    let link = session
-        .bridge_session_id
-        .as_deref()
-        .and_then(|bridge| open_in_claude::links(bridge).ok())
-        .map(|(_, web)| web);
-    json!({
-        "id": session.id,
-        "title": session.title,
-        "folder": session.cwd,
-        "updated": session.updated_at,
-        "running": session.running,
-        "waitingForInput": session.running.then_some(session.waiting),
-        "remoteControl": session.running.then_some(session.remote_control),
-        "link": link,
-        "claudeVersion": session.claude_version,
-        "updatePending": session.update_pending.then_some(true),
-        "installedVersion": session.installed_version,
-        "window": session.window.as_ref().map(|window| &window.window_id),
-        "empty": session.empty.then_some(true),
-        "sizeBytes": session.size_bytes,
-    })
-}
-
 // ---- Handlers -------------------------------------------------------------
 
 async fn list_profiles() -> Outcome {
@@ -726,9 +444,8 @@ async fn list_profiles() -> Outcome {
         Ok(entries
             .into_iter()
             .map(|entry| {
-                let account = (entry.app == AppKind::Claude)
-                    .then(|| crate::accounts::read(&entry.profile.id).ok())
-                    .flatten()
+                let account = crate::accounts::read(&entry.profile.id)
+                    .ok()
                     .and_then(|status| match status {
                         AccountStatus::SignedIn { account } => serde_json::to_value(account).ok(),
                         AccountStatus::SignedOut => Some(json!("signed out")),
@@ -737,7 +454,6 @@ async fn list_profiles() -> Outcome {
                 json!({
                     "profile": entry.profile.name,
                     "id": entry.profile.id,
-                    "app": entry.app,
                     "account": account,
                     "desktop": entry.desktop,
                     "cli": entry.cli,
@@ -763,8 +479,6 @@ async fn list_profiles() -> Outcome {
                         "profile": format!("{}/{}", host.label, account.name),
                         "account": account.account,
                         "signedIn": account.signed_in,
-                        "sessions": account.sessions,
-                        "running": account.running_sessions,
                     })).collect::<Vec<_>>(),
                 }),
                 Ok(Err(error)) => {
@@ -781,58 +495,6 @@ async fn list_profiles() -> Outcome {
         "local": local,
         "hosts": remote.into_iter().map(|(_, value)| value).collect::<Vec<_>>(),
     }))
-}
-
-async fn get_usage(reference: &str) -> Outcome {
-    match target(reference).await? {
-        Target::Local { id, .. } => {
-            to_json(crate::commands::get_profile_usage(id).await.map_err(why)?)
-        }
-        Target::Remote { .. } => Err("Usage is only known for profiles on this Mac.".to_owned()),
-    }
-}
-
-async fn list_sessions(reference: &str, archived: bool) -> Outcome {
-    match target(reference).await? {
-        Target::Local { id, .. } => Ok(Value::Array(
-            local_sessions(&id)
-                .await?
-                .sessions
-                .into_iter()
-                .filter(|session| session.archived == archived)
-                .map(|session| {
-                    json!({
-                        "id": session.id,
-                        "title": session.title,
-                        "folder": session.cwd,
-                        "updated": session.last_used_at,
-                        "kind": session.kind,
-                        "state": session.state,
-                        "needsRepair": session.needs_repair.then_some(true),
-                        "unmovable": session.unmovable_reason,
-                    })
-                })
-                .collect(),
-        )),
-        Target::Remote {
-            host_id, account, ..
-        } => {
-            if archived {
-                return to_json(
-                    remote::archived(&host_list()?, secrets::store(), &host_id, &account)
-                        .await
-                        .map_err(why)?,
-                );
-            }
-            Ok(Value::Array(
-                remote_sessions(&host_id, &account)
-                    .await?
-                    .iter()
-                    .map(remote_session_json)
-                    .collect(),
-            ))
-        }
-    }
 }
 
 async fn host_info(name: &str) -> Outcome {
@@ -855,15 +517,163 @@ async fn list_folders(name: &str, path: Option<&str>) -> Outcome {
     )
 }
 
-async fn new_session(params: NewSessionParams) -> Outcome {
-    let (host_id, _, account) = remote_target(&params.profile).await?;
-    let request = NewSessionRequest {
-        cwd: params.folder,
+/// Pure: `path` is `folder` or inside it (a server's worktrees live under its folder).
+fn within(path: &str, folder: &str) -> bool {
+    let root = folder.trim_end_matches('/');
+    path == root
+        || path
+            .strip_prefix(root)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Pure: the server serving `session`, if any: a running served session whose
+/// folder is one server's folder, or inside it. The deepest folder wins when
+/// servers nest. As the app's `served.ts`.
+fn serving<'a>(session: &RemoteSession, servers: &'a [RcServer]) -> Option<&'a RcServer> {
+    let cwd = session
+        .cwd
+        .as_deref()
+        .filter(|_| session.running && session.served)?;
+    servers
+        .iter()
+        .filter(|server| within(cwd, &server.folder))
+        .max_by_key(|server| server.folder.len())
+}
+
+/// Pure: a served session, as the tools show it.
+fn served_json(session: &RemoteSession) -> Value {
+    let link = session
+        .bridge_session_id
+        .as_deref()
+        .and_then(|bridge| open_in_claude::links(bridge).ok())
+        .map(|(_, web)| web);
+    json!({
+        "id": session.id,
+        "title": session.title,
+        "folder": session.cwd,
+        "updated": session.updated_at,
+        "remoteControl": session.remote_control,
+        "link": link,
+    })
+}
+
+/// Pure: a server, as the tools show it, with the sessions it serves.
+fn server_json(server: &RcServer, sessions: &[RemoteSession], all: &[RcServer]) -> Value {
+    let served: Vec<Value> = sessions
+        .iter()
+        .filter(|session| serving(session, all).is_some_and(|found| found.pid == server.pid))
+        .map(served_json)
+        .collect();
+    json!({
+        "pid": server.pid,
+        "name": server.name,
+        "folder": server.folder,
+        "spawn": server.spawn,
+        "sessions": server.sessions,
+        "page": server.environment_url,
+        "attention": server.attention.as_ref().map(|attention| &attention.text),
+        "window": server.window.as_ref().map(|window| &window.window_id),
+        "claudeVersion": server.claude_version,
+        "updatePending": server.update_pending.then_some(true),
+        "installedVersion": server.installed_version,
+        "served": (!served.is_empty()).then_some(served),
+    })
+}
+
+/// Pure: the server `reference` names: its pid, its name, or its folder.
+fn pick_server<'a>(reference: &str, servers: &'a [RcServer]) -> Result<&'a RcServer, String> {
+    let wanted = reference.trim();
+    let found: Vec<&RcServer> = servers
+        .iter()
+        .filter(|server| {
+            server.pid.to_string() == wanted
+                || server
+                    .name
+                    .as_deref()
+                    .is_some_and(|name| name.eq_ignore_ascii_case(wanted))
+                || server.folder.trim_end_matches('/') == wanted.trim_end_matches('/')
+        })
+        .collect();
+    match found.as_slice() {
+        [one] => Ok(one),
+        [] if servers.is_empty() => Err("It has no Remote Control servers.".to_owned()),
+        [] => Err(format!(
+            "No server called {wanted:?}. There are: {}.",
+            servers
+                .iter()
+                .map(|server| format!(
+                    "{} ({}, pid {})",
+                    server.name.as_deref().unwrap_or("unnamed"),
+                    server.folder,
+                    server.pid
+                ))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+        _ => Err(format!(
+            "More than one server is called {wanted:?}: name it by its pid."
+        )),
+    }
+}
+
+/// The profile's servers, on this Mac or on its host.
+async fn servers_of(target: &Target) -> Result<Vec<RcServer>, String> {
+    match target {
+        Target::Local { id, .. } => {
+            let id = id.clone();
+            blocking(move || Ok(local_rc::list(&id))).await
+        }
+        Target::Remote {
+            host_id, account, ..
+        } => remote::rc_servers(&host_list()?, secrets::store(), host_id, account)
+            .await
+            .map_err(why),
+    }
+}
+
+/// The tmux window a server runs in, as `@N`.
+fn window_of(server: &RcServer) -> Result<String, String> {
+    server
+        .window
+        .as_ref()
+        .map(|window| window.window_id.clone())
+        .ok_or_else(|| {
+            format!(
+                "{} was started outside this app's tmux, so its window can't be reached.",
+                server.name.as_deref().unwrap_or(&server.folder)
+            )
+        })
+}
+
+async fn list_rc_servers(reference: &str) -> Outcome {
+    let target = target(reference).await?;
+    let servers = servers_of(&target).await?;
+    let sessions = match &target {
+        Target::Remote {
+            host_id, account, ..
+        } => remote_sessions(host_id, account).await?,
+        Target::Local { .. } => Vec::new(),
+    };
+    Ok(Value::Array(
+        servers
+            .iter()
+            .map(|server| server_json(server, &sessions, &servers))
+            .collect(),
+    ))
+}
+
+async fn start_rc_server(params: StartServerParams) -> Outcome {
+    let request = StartRcServerRequest {
+        folder: params.folder,
         name: params.name.filter(|name| !name.trim().is_empty()),
+        spawn: params.worktree.then(|| "worktree".to_owned()),
         trust_folder: params.trust_folder.unwrap_or(true),
     };
-    to_json(
-        remote::new_session(
+    let started = match target(&params.profile).await? {
+        Target::Local { id, .. } => blocking(move || local_rc::start(&id, &request)).await?,
+        Target::Remote {
+            host_id, account, ..
+        } => remote::start_rc_server(
             &host_list()?,
             secrets::store(),
             &host_id,
@@ -872,124 +682,47 @@ async fn new_session(params: NewSessionParams) -> Outcome {
         )
         .await
         .map_err(why)?,
-    )
+    };
+    Ok(json!({
+        "server": server_json(&started.server, &[], &[]),
+        "alreadyRunning": started.already_running,
+    }))
 }
 
-#[derive(Debug, Clone, Copy)]
-enum Launch {
-    Resume,
-    Restart,
-}
-
-async fn launch(reference: &str, session: &str, how: Launch) -> Outcome {
-    let (host_id, _, account) = remote_target(reference).await?;
-    let found = remote_session(&host_id, &account, session).await?;
-    let list = host_list()?;
-    let result = match how {
-        Launch::Resume => {
-            remote::resume(&list, secrets::store(), &host_id, &account, &found.id, true).await
-        }
-        Launch::Restart => {
-            if !found.running {
-                return Err(format!(
-                    "{} isn't running: resume it instead.",
-                    found.title.as_deref().unwrap_or(&found.id)
-                ));
-            }
-            remote::restart(&list, secrets::store(), &host_id, &account, &found.id, true).await
+async fn stop_rc_server(reference: &str, server: &str) -> Outcome {
+    let target = target(reference).await?;
+    let servers = servers_of(&target).await?;
+    let found = pick_server(server, &servers)?;
+    window_of(found)?;
+    let pid = found.pid;
+    let stopped = match target {
+        Target::Local { id, .. } => blocking(move || local_rc::stop(&id, pid)).await?,
+        Target::Remote {
+            host_id, account, ..
+        } => {
+            remote::stop_rc_server(&host_list()?, secrets::store(), &host_id, &account, pid)
+                .await
+                .map_err(why)?
+                .was_running
         }
     };
-    to_json(result.map_err(why)?)
+    Ok(json!({ "stopped": stopped, "pid": pid }))
 }
 
-async fn restart_outdated(reference: &str) -> Outcome {
-    let (host_id, _, account) = remote_target(reference).await?;
-    let outdated: Vec<RemoteSession> = remote_sessions(&host_id, &account)
-        .await?
-        .into_iter()
-        .filter(|session| session.running && session.update_pending)
-        .collect();
-    let list = host_list()?;
-    let mut results = Vec::new();
-    for session in outdated {
-        let title = session.title.clone().unwrap_or_else(|| session.id.clone());
-        let outcome = remote::restart(
-            &list,
-            secrets::store(),
-            &host_id,
-            &account,
-            &session.id,
-            true,
-        )
-        .await;
-        results.push(match outcome {
-            Ok(launch) => {
-                json!({ "session": title, "restarted": true, "attention": launch.attention })
-            }
-            Err(error) => json!({ "session": title, "restarted": false, "error": why(error) }),
-        });
-    }
-    Ok(
-        json!({ "restarted": results.iter().filter(|result| result["restarted"] == true).count(), "sessions": results }),
-    )
-}
-
-async fn stop_session(reference: &str, session: &str) -> Outcome {
-    let (host_id, _, account) = remote_target(reference).await?;
-    let found = remote_session(&host_id, &account, session).await?;
-    to_json(
-        remote::stop(
-            &host_list()?,
-            secrets::store(),
-            &host_id,
-            &account,
-            &found.id,
-        )
-        .await
-        .map_err(why)?,
-    )
-}
-
-async fn rename_session(params: RenameParams) -> Outcome {
-    let (host_id, _, account) = remote_target(&params.profile).await?;
-    let found = remote_session(&host_id, &account, &params.session).await?;
-    to_json(
-        remote::rename_session(
-            &host_list()?,
-            secrets::store(),
-            &host_id,
-            &account,
-            &found.id,
-            &params.name,
-        )
-        .await
-        .map_err(why)?,
-    )
-}
-
-/// The tmux window of a running session, as `@N`.
-fn window_of(session: &RemoteSession) -> Result<String, String> {
-    session
-        .window
-        .as_ref()
-        .filter(|_| session.running)
-        .map(|window| window.window_id.clone())
-        .ok_or_else(|| {
-            format!(
-                "{} isn't running in a tmux window.",
-                session.title.as_deref().unwrap_or(&session.id)
-            )
-        })
-}
-
-async fn read_window(reference: &str, session: &str) -> Outcome {
-    let (host_id, _, account) = remote_target(reference).await?;
-    let found = remote_session(&host_id, &account, session).await?;
-    let window = window_of(&found)?;
-    let screen =
-        remote::window_screen(&host_list()?, secrets::store(), &host_id, &account, &window)
+async fn read_window(reference: &str, server: &str) -> Outcome {
+    let target = target(reference).await?;
+    let window = window_of(pick_server(server, &servers_of(&target).await?)?)?;
+    let screen = match target {
+        Target::Local { .. } => {
+            let id = window.clone();
+            blocking(move || local_rc::window_screen(&id)).await?
+        }
+        Target::Remote {
+            host_id, account, ..
+        } => remote::window_screen(&host_list()?, secrets::store(), &host_id, &account, &window)
             .await
-            .map_err(why)?;
+            .map_err(why)?,
+    };
     Ok(json!({ "window": window, "screen": screen.text }))
 }
 
@@ -997,9 +730,8 @@ async fn send_to_window(params: SendKeysParams) -> Outcome {
     if params.keys.is_empty() {
         return Err("Say what to send: keys, text, or both.".to_owned());
     }
-    let (host_id, _, account) = remote_target(&params.profile).await?;
-    let found = remote_session(&host_id, &account, &params.session).await?;
-    let window = window_of(&found)?;
+    let target = target(&params.profile).await?;
+    let window = window_of(pick_server(&params.server, &servers_of(&target).await?)?)?;
     let keys: Vec<WindowKey> = params
         .keys
         .into_iter()
@@ -1008,16 +740,24 @@ async fn send_to_window(params: SendKeysParams) -> Outcome {
             KeyParam::Text { text } => WindowKey::Text(text),
         })
         .collect();
-    let screen = remote::window_keys(
-        &host_list()?,
-        secrets::store(),
-        &host_id,
-        &account,
-        &window,
-        keys,
-    )
-    .await
-    .map_err(why)?;
+    let screen = match target {
+        Target::Local { .. } => {
+            let id = window.clone();
+            blocking(move || local_rc::window_keys(&id, &keys)).await?
+        }
+        Target::Remote {
+            host_id, account, ..
+        } => remote::window_keys(
+            &host_list()?,
+            secrets::store(),
+            &host_id,
+            &account,
+            &window,
+            keys,
+        )
+        .await
+        .map_err(why)?,
+    };
     Ok(json!({ "window": window, "screen": screen.text }))
 }
 
@@ -1074,109 +814,6 @@ async fn open_profile(reference: &str) -> Outcome {
     Ok(json!({ "opened": name }))
 }
 
-/// Pure: the decisions a move is sent with, one per conflict in `memory`,
-/// from what Claude chose. `newer` is settled here, the way the app's own
-/// dialog settles it. Every conflict needs a choice.
-fn decisions(
-    memory: &[TransferMemoryFile],
-    choices: &HashMap<String, MemoryChoice>,
-) -> Result<HashMap<String, Decision>, String> {
-    let conflicts: Vec<&TransferMemoryFile> = memory
-        .iter()
-        .filter(|file| file.action == MemoryAction::Conflict)
-        .collect();
-    let undecided: Vec<&str> = conflicts
-        .iter()
-        .filter(|file| !choices.contains_key(&file.path))
-        .map(|file| file.path.as_str())
-        .collect();
-    if !undecided.is_empty() {
-        return Err(format!(
-            "Both sides changed these memory notes, and each needs a decision in `memory` (\"source\", \"destination\", \"newer\", or {{\"merged\": \"...\"}}): {}.",
-            undecided.join(", ")
-        ));
-    }
-    let unknown: Vec<&str> = choices
-        .keys()
-        .filter(|path| !conflicts.iter().any(|file| &file.path == *path))
-        .map(String::as_str)
-        .collect();
-    if !unknown.is_empty() {
-        return Err(format!(
-            "These aren't memory conflicts in this move: {}. plan_move lists the ones that are.",
-            unknown.join(", ")
-        ));
-    }
-    Ok(conflicts
-        .into_iter()
-        .map(|file| {
-            let decision = match &choices[&file.path] {
-                MemoryChoice::Pick(Pick::Source) => Decision::Source,
-                MemoryChoice::Pick(Pick::Destination) => Decision::Destination,
-                MemoryChoice::Pick(Pick::Newer) => match file.newer {
-                    Side::Source => Decision::Source,
-                    Side::Destination => Decision::Destination,
-                },
-                MemoryChoice::Merged { merged } => Decision::Merged(merged.clone()),
-            };
-            (file.path.clone(), decision)
-        })
-        .collect())
-}
-
-/// Where a move goes, checked to be one the app can make.
-enum MoveEnds {
-    Local {
-        from: String,
-        to: String,
-    },
-    Remote {
-        host_id: String,
-        from: String,
-        to: String,
-    },
-}
-
-async fn move_ends(profile: &str, to: &str) -> Result<MoveEnds, String> {
-    match target(profile).await? {
-        Target::Local { id, .. } => match target(to).await? {
-            Target::Local { id: destination, .. } => Ok(MoveEnds::Local {
-                from: id,
-                to: destination,
-            }),
-            Target::Remote { .. } => Err(
-                "A session moves between profiles on this Mac, or between accounts on one host: not from this Mac to a host.".to_owned(),
-            ),
-        },
-        Target::Remote {
-            host_id,
-            host_label,
-            account,
-        } => {
-            let destination = match to.split_once('/') {
-                None => to.trim().to_owned(),
-                Some(_) => match target(to).await? {
-                    Target::Remote {
-                        host_id: to_host,
-                        account: to_account,
-                        ..
-                    } if to_host == host_id => to_account,
-                    _ => {
-                        return Err(format!(
-                            "A session on {host_label} moves to another account on {host_label}: sessions don't move between hosts, or to this Mac."
-                        ))
-                    }
-                },
-            };
-            Ok(MoveEnds::Remote {
-                host_id,
-                from: account,
-                to: destination,
-            })
-        }
-    }
-}
-
 async fn switch_account(reference: &str) -> Outcome {
     let (host_id, host_label, account) = remote_target(reference).await?;
     let list = host_list()?;
@@ -1224,326 +861,40 @@ async fn finish_sign_in(params: FinishSignInParams) -> Outcome {
     }))
 }
 
-async fn plan_move(params: PlanMoveParams) -> Outcome {
-    match move_ends(&params.profile, &params.to).await? {
-        MoveEnds::Local { from, to } => {
-            let session_id = local_session_id(&from, &params.session, false).await?;
-            to_json(
-                sessions::actions::plan_move(&from, &session_id, &to)
-                    .await
-                    .map_err(why)?,
-            )
-        }
-        MoveEnds::Remote { host_id, from, to } => {
-            let found = remote_session(&host_id, &from, &params.session).await?;
-            to_json(
-                remote::transfer_plan(
-                    &host_list()?,
-                    secrets::store(),
-                    &host_id,
-                    &from,
-                    &found.id,
-                    &to,
-                )
-                .await
-                .map_err(why)?,
-            )
-        }
-    }
-}
-
-async fn move_session(params: MoveParams) -> Outcome {
-    let archive_source = params.afterwards == Afterwards::Archive;
-    let delete_source = params.afterwards == Afterwards::Delete;
-    match move_ends(&params.profile, &params.to).await? {
-        MoveEnds::Local { from, to } => {
-            // A move on this Mac copies the session, then archives it at the
-            // source, so Restore undoes it.
-            if params.afterwards != Afterwards::Archive {
-                return Err("On this Mac a move always archives the session it leaves behind, so it can be restored.".to_owned());
-            }
-            let session_id = local_session_id(&from, &params.session, false).await?;
-            let plan = sessions::actions::plan_move(&from, &session_id, &to)
-                .await
-                .map_err(why)?;
-            if !plan.blockers.is_empty() {
-                return Err(plan.blockers.join(" "));
-            }
-            if plan.destination_newer && !params.replace_newer {
-                return Err(format!(
-                    "{to}'s copy of this session is newer than {from}'s: moving would roll it back there. Pass replace_newer to go ahead anyway."
-                ));
-            }
-            to_json(
-                sessions::actions::move_session(
-                    &from,
-                    &session_id,
-                    &to,
-                    params.replace_newer,
-                    params.quit_apps,
-                )
-                .await
-                .map_err(why)?,
-            )
-        }
-        MoveEnds::Remote { host_id, from, to } => {
-            let found = remote_session(&host_id, &from, &params.session).await?;
-            let list = host_list()?;
-            let plan =
-                remote::transfer_plan(&list, secrets::store(), &host_id, &from, &found.id, &to)
-                    .await
-                    .map_err(why)?;
-            if plan.destination_newer && !params.replace_newer {
-                return Err(format!(
-                    "{to}'s copy of this session is newer than {from}'s: moving would roll it back there. Pass replace_newer to go ahead anyway."
-                ));
-            }
-            let request = RemoteTransferRequest {
-                to: to.clone(),
-                // Exited first, so the whole conversation goes, as the app's dialog does.
-                stop_first: plan.running.iter().any(|running| running.exact),
-                replace_newer: params.replace_newer,
-                confirm_running: false,
-                memory: decisions(&plan.memory, &params.memory)?,
-                archive_source,
-                delete_source,
-                resume: params.resume.unwrap_or(true),
-                trust_folder: true,
-                progress_id: None,
-            };
-            to_json(
-                remote::transfer(
-                    &list,
-                    secrets::store(),
-                    &host_id,
-                    &from,
-                    &found.id,
-                    &request,
-                )
-                .await
-                .map_err(why)?,
-            )
-        }
-    }
-}
-
-async fn archive_session(params: ArchiveParams) -> Outcome {
-    match target(&params.profile).await? {
-        Target::Local { id, .. } => {
-            let session_id = local_session_id(&id, &params.session, false).await?;
-            sessions::actions::archive(&id, &session_id, params.quit_app)
-                .await
-                .map_err(why)?;
-            Ok(json!({ "archived": session_id }))
-        }
-        Target::Remote {
-            host_id, account, ..
-        } => {
-            let found = remote_session(&host_id, &account, &params.session).await?;
-            to_json(
-                remote::archive(
-                    &host_list()?,
-                    secrets::store(),
-                    &host_id,
-                    &account,
-                    &found.id,
-                )
-                .await
-                .map_err(why)?,
-            )
-        }
-    }
-}
-
-/// An archived session, as the tools resolve it: its id and which archive.
-#[derive(Debug, Clone)]
-struct Archived {
-    id: String,
-    title: Option<String>,
-    archive: String,
-}
-
-/// Pure: the archive `reference` (and `archive`, if given) names, the latest
-/// of that session's when `archive` isn't.
-fn pick_archive(
-    all: &[Archived],
-    reference: &str,
-    archive: Option<&str>,
-) -> Result<(String, String), String> {
-    let mut sessions: Vec<SessionName> = Vec::new();
-    for found in all {
-        if !sessions.iter().any(|seen| seen.id == found.id) {
-            sessions.push(SessionName {
-                id: &found.id,
-                title: found.title.as_deref(),
-            });
-        }
-    }
-    let id = refs::session(reference, &sessions)?;
-    let mut archives: Vec<&str> = all
-        .iter()
-        .filter(|found| found.id == id)
-        .map(|found| found.archive.as_str())
-        .collect();
-    // `<time>-archived`: the name sorts by time.
-    archives.sort_unstable();
-    let chosen = match archive {
-        Some(wanted) => archives
-            .iter()
-            .find(|name| **name == wanted)
-            .copied()
-            .ok_or_else(|| {
-                format!(
-                    "That session has no archive {wanted:?}. Its archives: {}.",
-                    archives.join(", ")
-                )
-            })?,
-        None => archives
-            .last()
-            .copied()
-            .expect("a session found has an archive"),
-    };
-    Ok((id, chosen.to_owned()))
-}
-
-/// A host account's archived sessions, each archive of each.
-async fn host_archives(host_id: &str, account: &str) -> Result<Vec<Archived>, String> {
-    Ok(
-        remote::archived(&host_list()?, secrets::store(), host_id, account)
-            .await
-            .map_err(why)?
-            .into_iter()
-            .map(|found| Archived {
-                id: found.id,
-                title: found.title,
-                archive: found.archive,
-            })
-            .collect(),
-    )
-}
-
-async fn restore_session(params: RestoreParams) -> Outcome {
-    match target(&params.profile).await? {
-        // A session on this Mac has one archive: the session itself.
-        Target::Local { id, .. } => {
-            let session_id = local_session_id(&id, &params.session, true).await?;
-            sessions::actions::restore(&id, &session_id, params.quit_app)
-                .await
-                .map_err(why)?;
-            Ok(json!({ "restored": session_id }))
-        }
-        Target::Remote {
-            host_id, account, ..
-        } => {
-            let all = host_archives(&host_id, &account).await?;
-            let (session_id, archive) =
-                pick_archive(&all, &params.session, params.archive.as_deref())?;
-            to_json(
-                remote::restore(
-                    &host_list()?,
-                    secrets::store(),
-                    &host_id,
-                    &account,
-                    &session_id,
-                    &archive,
-                )
-                .await
-                .map_err(why)?,
-            )
-        }
-    }
-}
-
-async fn delete_archive(params: DeleteArchiveParams) -> Outcome {
-    let Target::Remote {
-        host_id, account, ..
-    } = target(&params.profile).await?
-    else {
-        return Err("Deleting an archive is only on hosts: on this Mac, an archived session stays until it's restored.".to_owned());
-    };
-    let all = host_archives(&host_id, &account).await?;
-    let (session_id, archive) = pick_archive(&all, &params.session, Some(&params.archive))?;
-    to_json(
-        remote::delete_archive(
-            &host_list()?,
-            secrets::store(),
-            &host_id,
-            &account,
-            &session_id,
-            &archive,
-        )
-        .await
-        .map_err(why)?,
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn file(path: &str, action: MemoryAction, newer: Side) -> TransferMemoryFile {
-        TransferMemoryFile {
-            path: path.into(),
-            action,
-            newer,
-            source_text: None,
-            destination_text: None,
-        }
-    }
-
-    #[test]
-    fn every_conflict_needs_a_decision_and_newer_is_settled_here() {
-        let memory = vec![
-            file("MEMORY.md", MemoryAction::Index, Side::Source),
-            file("a.md", MemoryAction::Conflict, Side::Destination),
-            file("b.md", MemoryAction::Conflict, Side::Source),
-            file("c.md", MemoryAction::Conflict, Side::Source),
-        ];
-        let mut choices = HashMap::from([
-            ("a.md".to_owned(), MemoryChoice::Pick(Pick::Newer)),
-            ("b.md".to_owned(), MemoryChoice::Pick(Pick::Destination)),
-        ]);
-        let error = decisions(&memory, &choices).unwrap_err();
-        assert!(error.contains("c.md"), "{error}");
-        assert!(!error.contains("a.md"), "{error}");
-
-        choices.insert(
-            "c.md".to_owned(),
-            MemoryChoice::Merged {
-                merged: "both".into(),
-            },
-        );
-        assert_eq!(
-            decisions(&memory, &choices),
-            Ok(HashMap::from([
-                ("a.md".to_owned(), Decision::Destination),
-                ("b.md".to_owned(), Decision::Destination),
-                ("c.md".to_owned(), Decision::Merged("both".into())),
-            ]))
-        );
-
-        choices.insert("MEMORY.md".to_owned(), MemoryChoice::Pick(Pick::Source));
-        let error = decisions(&memory, &choices).unwrap_err();
-        assert!(error.contains("MEMORY.md"), "{error}");
-    }
-
-    #[test]
-    fn memory_choices_read_as_claude_writes_them() {
-        let choices: HashMap<String, MemoryChoice> = serde_json::from_value(json!({
-            "a.md": "newer",
-            "b.md": "source",
-            "c.md": { "merged": "text" },
+    fn server(pid: i32, folder: &str, name: Option<&str>) -> RcServer {
+        serde_json::from_value(json!({
+            "pid": pid,
+            "folder": folder,
+            "name": name,
+            "spawn": "same-dir",
+            "sessions": 1,
+            "window": { "session": "ai", "windowId": format!("@{pid}"), "paneId": "%1" },
+            "environmentUrl": null,
+            "attention": null,
         }))
-        .unwrap();
-        assert_eq!(choices["a.md"], MemoryChoice::Pick(Pick::Newer));
-        assert_eq!(choices["b.md"], MemoryChoice::Pick(Pick::Source));
-        assert_eq!(
-            choices["c.md"],
-            MemoryChoice::Merged {
-                merged: "text".into()
-            }
-        );
-        assert!(serde_json::from_value::<MemoryChoice>(json!("both")).is_err());
+        .unwrap()
+    }
+
+    fn session(id: &str, cwd: &str, served: bool) -> RemoteSession {
+        serde_json::from_value(json!({
+            "id": id,
+            "cwd": cwd,
+            "title": "Brain",
+            "named": true,
+            "lastPrompt": null,
+            "updatedAt": "2026-09-23T10:00:00Z",
+            "sizeBytes": 10,
+            "running": true,
+            "window": null,
+            "remoteControl": true,
+            "bridgeSessionId": "session_01ABC",
+            "served": served,
+        }))
+        .unwrap()
     }
 
     #[test]
@@ -1557,48 +908,61 @@ mod tests {
     }
 
     #[test]
-    fn the_latest_archive_unless_one_is_named() {
-        let all = vec![
-            Archived {
-                id: "aaaaaaaa-0000-4000-8000-000000000001".into(),
-                title: Some("Brain".into()),
-                archive: "20260901-101010-archived".into(),
-            },
-            Archived {
-                id: "aaaaaaaa-0000-4000-8000-000000000001".into(),
-                title: Some("Brain".into()),
-                archive: "20260922-080000-archived".into(),
-            },
-            Archived {
-                id: "bbbbbbbb-0000-4000-8000-000000000002".into(),
-                title: Some("vb4".into()),
-                archive: "20260915-000000-archived".into(),
-            },
-        ];
+    fn nulls_are_left_out_all_the_way_down() {
         assert_eq!(
-            pick_archive(&all, "brain", None),
-            Ok((
-                "aaaaaaaa-0000-4000-8000-000000000001".into(),
-                "20260922-080000-archived".into()
-            ))
+            without_nulls(json!({ "a": null, "b": [{ "c": null, "d": 1 }], "e": false })),
+            json!({ "b": [{ "d": 1 }], "e": false })
         );
-        assert_eq!(
-            pick_archive(&all, "Brain", Some("20260901-101010-archived"))
-                .map(|(_, archive)| archive),
-            Ok("20260901-101010-archived".into())
-        );
-        let error = pick_archive(&all, "Brain", Some("nope")).unwrap_err();
-        assert!(error.contains("20260922-080000-archived"), "{error}");
     }
 
-    /// The tools against a real remote-control-conductor-server, paired into the app's
-    /// own host list as the app would have it.
+    #[test]
+    fn a_server_lists_the_sessions_it_serves_the_deepest_folder_winning() {
+        let servers = [
+            server(1, "/home/marcus", None),
+            server(2, "/home/marcus/brain", Some("Brain")),
+        ];
+        let sessions = [
+            session("a", "/home/marcus/brain/.claude/worktrees/x", true),
+            session("b", "/home/marcus/brainy", true),
+            // Started from the CLI: no server's.
+            session("c", "/home/marcus/brain", false),
+        ];
+        let outer = without_nulls(server_json(&servers[0], &sessions, &servers));
+        let inner = without_nulls(server_json(&servers[1], &sessions, &servers));
+        assert_eq!(outer["served"][0]["id"], "b", "{outer}");
+        assert_eq!(outer["served"].as_array().map(Vec::len), Some(1));
+        assert_eq!(inner["served"][0]["id"], "a", "{inner}");
+        assert_eq!(
+            inner["served"][0]["link"],
+            "https://claude.ai/code/session_01ABC"
+        );
+        assert_eq!(inner["window"], "@2");
+    }
+
+    #[test]
+    fn a_server_by_its_pid_name_or_folder() {
+        let servers = [
+            server(1, "/home/marcus/www", Some("vb4")),
+            server(2, "/home/marcus/brain", Some("Brain")),
+        ];
+        assert_eq!(pick_server("2", &servers).unwrap().pid, 2);
+        assert_eq!(pick_server("vb4", &servers).unwrap().pid, 1);
+        assert_eq!(pick_server("/home/marcus/brain/", &servers).unwrap().pid, 2);
+        let error = pick_server("nope", &servers).unwrap_err();
+        assert!(error.contains("vb4 (/home/marcus/www, pid 1)"), "{error}");
+        assert!(pick_server("x", &[])
+            .unwrap_err()
+            .contains("no Remote Control servers"));
+    }
+
+    /// Against a real server on loopback, paired through the app's own code
+    /// and its own host list as the app would have it.
     #[tokio::test(flavor = "multi_thread")]
     #[expect(
         clippy::await_holding_lock,
         reason = "the lock keeps other tests from emptying the data dir for the whole test"
     )]
-    async fn works_a_host_by_its_name_and_moves_between_its_accounts() {
+    async fn works_a_host_by_its_name() {
         // The app's data dir is shared, and other tests empty it.
         let _serial = crate::test_support::APP_DIR_TEST_LOCK
             .lock()
@@ -1606,7 +970,7 @@ mod tests {
         crate::paths::ensure_app_dir().unwrap();
         let server = crate::remote::tests::start_server().await;
         let list = HostList::default_list().unwrap();
-        let host = remote::pair(
+        remote::pair(
             &list,
             secrets::store(),
             &server.code("mcp"),
@@ -1626,74 +990,9 @@ mod tests {
         assert_eq!(shown["online"], true, "{shown}");
         assert_eq!(shown["accounts"][0]["profile"], "mcp-host/work", "{shown}");
 
-        let listed = list_sessions("MCP-HOST/work", false).await.unwrap();
-        assert_eq!(listed[0]["title"], "Refactor", "{listed}");
-        assert_eq!(listed[0]["running"], false, "{listed}");
-
-        let error = read_window("mcp-host/work", "Refactor").await.unwrap_err();
-        assert!(error.contains("isn't running"), "{error}");
+        let error = read_window("MCP-HOST/work", "nope").await.unwrap_err();
+        assert!(error.contains("no Remote Control servers"), "{error}");
         let error = open_profile("mcp-host/work").await.unwrap_err();
         assert!(error.contains("no desktop app"), "{error}");
-
-        remote::create_account(&list, secrets::store(), &host.id, "other")
-            .await
-            .unwrap();
-        let plan = plan_move(PlanMoveParams {
-            profile: "mcp-host/work".into(),
-            session: "refactor".into(),
-            to: "other".into(),
-        })
-        .await
-        .unwrap();
-        assert_eq!(plan["destination"], "other", "{plan}");
-
-        let moved = move_session(MoveParams {
-            profile: "mcp-host/work".into(),
-            session: "Refactor".into(),
-            to: "mcp-host/other".into(),
-            memory: HashMap::new(),
-            afterwards: Afterwards::Keep,
-            resume: Some(false),
-            quit_apps: false,
-            replace_newer: false,
-        })
-        .await
-        .unwrap();
-        assert_eq!(moved["changed"], true, "{moved}");
-        let there = list_sessions("mcp-host/other", false).await.unwrap();
-        assert_eq!(there[0]["title"], "Refactor", "{there}");
-    }
-
-    #[test]
-    fn nulls_are_left_out_all_the_way_down() {
-        assert_eq!(
-            without_nulls(json!({ "a": null, "b": [{ "c": null, "d": 1 }], "e": false })),
-            json!({ "b": [{ "d": 1 }], "e": false })
-        );
-    }
-
-    #[test]
-    fn a_host_session_shows_its_link_and_update() {
-        let session: RemoteSession = serde_json::from_value(json!({
-            "id": "aaaaaaaa-0000-4000-8000-000000000001",
-            "cwd": "/home/marcus/brain",
-            "title": "Brain",
-            "named": true,
-            "lastPrompt": null,
-            "updatedAt": "2026-09-23T10:00:00Z",
-            "sizeBytes": 10,
-            "running": true,
-            "window": { "session": "ai", "windowId": "@3", "paneId": "%3" },
-            "remoteControl": true,
-            "bridgeSessionId": "session_01ABC",
-            "claudeVersion": "2.1.280",
-            "updatePending": true,
-        }))
-        .unwrap();
-        let shown = without_nulls(remote_session_json(&session));
-        assert_eq!(shown["link"], "https://claude.ai/code/session_01ABC");
-        assert_eq!(shown["updatePending"], true);
-        assert_eq!(shown["window"], "@3");
-        assert_eq!(shown["waitingForInput"], false);
     }
 }

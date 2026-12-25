@@ -13,7 +13,7 @@ const PLAIN_TMUX_ATTACH = /^tmux (-L [A-Za-z0-9_-]{1,64} )?attach -t [A-Za-z0-9_
  * and whatever is copied here may be pasted into a shell. The same check as
  * Terminal's, in Rust.
  */
-export function sshAttach(host: RemoteHost, attachCommand: string): string | null {
+function sshAttach(host: RemoteHost, attachCommand: string): string | null {
   if (!PLAIN_HOSTNAME.test(host.hostname) || !PLAIN_TMUX_ATTACH.test(attachCommand)) {
     return null
   }

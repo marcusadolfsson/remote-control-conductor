@@ -5,9 +5,8 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
  * Drives TanStack Query's focusManager from real Tauri window focus.
  *
  * The webview's default visibility heuristics report "focused" almost
- * always, so interval refetches (usage polling) run 24/7 — including
- * overnight, where an unauthorized response on an unattended poll used to
- * mark profile credentials dead with nobody around. With focusManager
+ * always, so interval refetches (host polling) run 24/7, including
+ * overnight with nobody around. With focusManager
  * driven by the actual window state, refetchInterval pauses while the
  * window is unfocused (refetchIntervalInBackground defaults to false) and
  * refetchOnWindowFocus fetches fresh data the moment the user returns.

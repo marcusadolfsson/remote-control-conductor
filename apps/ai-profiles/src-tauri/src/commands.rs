@@ -1,6 +1,4 @@
-use std::path::PathBuf;
 use std::process::Command;
-use std::sync::OnceLock;
 
 use crate::accounts::{self, AccountStatus};
 use crate::app_kind::{spec, AppKind};
@@ -18,19 +16,9 @@ use crate::paths::{
 use crate::profiles::{self, Profile, ProfilePatch, ProfilePaths, Surface, Surfaces};
 use crate::remote::hosts::{HostList, RemoteHost};
 use crate::remote::{self, secrets, PairingPreview};
-use crate::sessions::{
-    self, ActionCheck, MovePlan, MoveReport, RepairReport, SessionAction, SessionList,
-};
-use crate::usage::{
-    self,
-    codex::CodexQuotaProvider,
-    quota::{ClaudeQuotaCache, ClaudeQuotaProvider},
-    ProfileUsage,
-};
 use conductor_core::api::{
-    DeletedAccount, DirListing, HostInfo, HostSettings, LaunchResult as RemoteLaunch, LoginStart,
-    NewSessionRequest, RcServer, RemoteAccount, RemoteSession, StartRcServerRequest,
-    StartRcServerResult, WindowKey, WindowScreen,
+    DeletedAccount, DirListing, HostInfo, LoginStart, RcServer, RemoteAccount, RemoteSession,
+    StartRcServerRequest, StartRcServerResult, WindowKey, WindowScreen,
 };
 
 #[tauri::command]
@@ -89,11 +77,7 @@ pub fn update_profile(id: String, patch: ProfilePatch) -> AppResult<Profile> {
 
 #[tauri::command]
 pub fn delete_profile(id: String, move_to_trash: bool) -> AppResult<()> {
-    profiles::delete(&id, move_to_trash)?;
-    // The profile is gone either way: a dismissal left behind for it is only
-    // a stale key, not worth failing the delete over.
-    let _ = app_state::forget_profile(&id);
-    Ok(())
+    profiles::delete(&id, move_to_trash)
 }
 
 /// Refuse to replace or remove a profile's wrapper while the profile is running
@@ -284,24 +268,6 @@ pub async fn remote_host_info(host_id: String) -> AppResult<HostInfo> {
     remote::info(&HostList::default_list()?, secrets::store(), &host_id).await
 }
 
-/// Put `remote_control_suffix` after the Remote Control names host
-/// `host_id` gives sessions from now on, in parentheses, or stop (`None`).
-#[tauri::command]
-pub async fn remote_set_host_settings(
-    host_id: String,
-    remote_control_suffix: Option<String>,
-) -> AppResult<HostSettings> {
-    remote::set_settings(
-        &HostList::default_list()?,
-        secrets::store(),
-        &host_id,
-        &HostSettings {
-            remote_control_suffix,
-        },
-    )
-    .await
-}
-
 #[tauri::command]
 pub async fn remote_list_accounts(host_id: String) -> AppResult<Vec<RemoteAccount>> {
     remote::accounts(&HostList::default_list()?, secrets::store(), &host_id).await
@@ -330,208 +296,6 @@ pub async fn remote_list_dirs(host_id: String, path: Option<String>) -> AppResul
         path.as_deref(),
     )
     .await
-}
-
-/// Start a Claude session on a remote host, in tmux with Remote Control.
-#[tauri::command]
-pub async fn remote_new_session(
-    host_id: String,
-    account: String,
-    request: NewSessionRequest,
-) -> AppResult<RemoteLaunch> {
-    remote::new_session(
-        &HostList::default_list()?,
-        secrets::store(),
-        &host_id,
-        &account,
-        &request,
-    )
-    .await
-}
-
-/// Resume a remote session in tmux, or find the window it's already in.
-#[tauri::command]
-pub async fn remote_resume_session(
-    host_id: String,
-    account: String,
-    session_id: String,
-    trust_folder: bool,
-) -> AppResult<RemoteLaunch> {
-    remote::resume(
-        &HostList::default_list()?,
-        secrets::store(),
-        &host_id,
-        &account,
-        &session_id,
-        trust_folder,
-    )
-    .await
-}
-
-/// Rename a remote session: its title, the registry and Remote Control.
-#[tauri::command]
-pub async fn remote_rename_session(
-    host_id: String,
-    account: String,
-    session_id: String,
-    name: String,
-) -> AppResult<conductor_core::api::RenameSessionResult> {
-    remote::rename_session(
-        &HostList::default_list()?,
-        secrets::store(),
-        &host_id,
-        &account,
-        &session_id,
-        &name,
-    )
-    .await
-}
-
-/// What moving a remote session to another account on its host would do.
-#[tauri::command]
-pub async fn remote_transfer_plan(
-    host_id: String,
-    account: String,
-    session_id: String,
-    to: String,
-) -> AppResult<conductor_core::api::TransferPlan> {
-    remote::transfer_plan(
-        &HostList::default_list()?,
-        secrets::store(),
-        &host_id,
-        &account,
-        &session_id,
-        &to,
-    )
-    .await
-}
-
-/// Move a remote session to another account on its host.
-#[tauri::command]
-pub async fn remote_transfer_session(
-    host_id: String,
-    account: String,
-    session_id: String,
-    request: conductor_core::api::TransferRequest,
-) -> AppResult<conductor_core::api::TransferReport> {
-    remote::transfer(
-        &HostList::default_list()?,
-        secrets::store(),
-        &host_id,
-        &account,
-        &session_id,
-        &request,
-    )
-    .await
-}
-
-/// How far a remote move has got; `None` before it starts and once it ends.
-#[tauri::command]
-pub async fn remote_transfer_progress(
-    host_id: String,
-    progress_id: String,
-) -> AppResult<Option<conductor_core::api::MoveProgress>> {
-    remote::transfer_progress(
-        &HostList::default_list()?,
-        secrets::store(),
-        &host_id,
-        &progress_id,
-    )
-    .await
-}
-
-/// Ask Claude on the host to merge a memory note a move conflicts on.
-#[tauri::command]
-pub async fn remote_merge_memory(
-    host_id: String,
-    account: String,
-    session_id: String,
-    to: String,
-    path: String,
-) -> AppResult<String> {
-    remote::merge_memory(
-        &HostList::default_list()?,
-        secrets::store(),
-        &host_id,
-        &account,
-        &session_id,
-        &conductor_core::api::MemoryMergeRequest { to, path },
-    )
-    .await
-    .map(|result| result.merged)
-}
-
-/// Archive a remote session. Returns where its transcript went.
-#[tauri::command]
-pub async fn remote_archive_session(
-    host_id: String,
-    account: String,
-    session_id: String,
-) -> AppResult<String> {
-    remote::archive(
-        &HostList::default_list()?,
-        secrets::store(),
-        &host_id,
-        &account,
-        &session_id,
-    )
-    .await
-    .map(|result| result.archived_to)
-}
-
-/// A remote account's archived sessions.
-#[tauri::command]
-pub async fn remote_archived_sessions(
-    host_id: String,
-    account: String,
-) -> AppResult<Vec<conductor_core::api::ArchivedSession>> {
-    remote::archived(
-        &HostList::default_list()?,
-        secrets::store(),
-        &host_id,
-        &account,
-    )
-    .await
-}
-
-/// Delete an archived remote session for good. Returns what it freed, in bytes.
-#[tauri::command]
-pub async fn remote_delete_archive(
-    host_id: String,
-    account: String,
-    session_id: String,
-    archive: String,
-) -> AppResult<u64> {
-    remote::delete_archive(
-        &HostList::default_list()?,
-        secrets::store(),
-        &host_id,
-        &account,
-        &session_id,
-        &archive,
-    )
-    .await
-    .map(|result| result.freed_bytes)
-}
-
-/// Put an archived remote session back.
-#[tauri::command]
-pub async fn remote_restore_session(
-    host_id: String,
-    account: String,
-    session_id: String,
-    archive: String,
-) -> AppResult<String> {
-    remote::restore(
-        &HostList::default_list()?,
-        secrets::store(),
-        &host_id,
-        &account,
-        &session_id,
-        &archive,
-    )
-    .await
-    .map(|result| result.transcript)
 }
 
 /// A remote profile's Remote Control servers.
@@ -646,44 +410,6 @@ pub fn sharing_new_code() -> AppResult<crate::host_api::SharingCode> {
 #[tauri::command(async)]
 pub fn sharing_forget(id: String) -> AppResult<crate::host_api::SharingStatus> {
     crate::host_api::forget(&id)
-}
-
-/// End a running remote session. `true` if it was running.
-#[tauri::command]
-pub async fn remote_stop_session(
-    host_id: String,
-    account: String,
-    session_id: String,
-) -> AppResult<bool> {
-    remote::stop(
-        &HostList::default_list()?,
-        secrets::store(),
-        &host_id,
-        &account,
-        &session_id,
-    )
-    .await
-    .map(|result| result.was_running)
-}
-
-/// Restart a remote session on the host's current `claude`: stop it, then
-/// resume it.
-#[tauri::command]
-pub async fn remote_restart_session(
-    host_id: String,
-    account: String,
-    session_id: String,
-    trust_folder: bool,
-) -> AppResult<RemoteLaunch> {
-    remote::restart(
-        &HostList::default_list()?,
-        secrets::store(),
-        &host_id,
-        &account,
-        &session_id,
-        trust_folder,
-    )
-    .await
 }
 
 #[tauri::command]
@@ -1188,109 +914,6 @@ pub fn get_app_metadata() -> AppMetadata {
     }
 }
 
-/// One shared refresher across all `get_profile_usage` invocations so
-/// its per-profile mutex + backoff registry survives across calls.
-/// A new instance per command would defeat both: two simultaneous
-/// commands on the same profile would race, and a 5-minute auto-refetch
-/// would never see the previous "tried at" timestamp.
-static CLAUDE_REFRESHER: OnceLock<usage::refresh::ClaudeCliRefresher> = OnceLock::new();
-/// One shared usage cache across all `get_profile_usage` invocations so the
-/// 5-minute success cache and the 429 back-off survive between calls. A new
-/// instance per command would defeat both.
-static CLAUDE_QUOTA_CACHE: OnceLock<ClaudeQuotaCache> = OnceLock::new();
-/// One shared dead-credential registry across all `get_profile_usage`
-/// invocations, so a token marked "needs login" stays marked between calls
-/// (until the user re-auths and the access token rotates). Keyed per token
-/// hash, not per profile.
-static CLAUDE_DEAD_CREDS: OnceLock<usage::dead_credentials::DeadCredentialRegistry> =
-    OnceLock::new();
-
-#[tauri::command]
-pub async fn get_profile_usage(profile_id: String) -> AppResult<ProfileUsage> {
-    let app = resolve_app(&profile_id)?;
-    let config_dir = resolve_cli_config_dir(&profile_id)?;
-    let app_spec = spec(app);
-    if !app_spec.has_usage {
-        return Ok(ProfileUsage {
-            quota: None,
-            quota_error: None,
-            fetched_at: chrono::Utc::now().to_rfc3339(),
-        });
-    }
-    let user_agent = format!("ai-profiles/{}", env!("CARGO_PKG_VERSION"));
-    match app {
-        AppKind::Claude => {
-            let cache = CLAUDE_QUOTA_CACHE.get_or_init(ClaudeQuotaCache::new);
-            let dead_credentials =
-                CLAUDE_DEAD_CREDS.get_or_init(usage::dead_credentials::DeadCredentialRegistry::new);
-            let provider = ClaudeQuotaProvider::new(user_agent, cache, dead_credentials)
-                .map_err(|_| AppError::Io(std::io::Error::other("could not build HTTP client")))?;
-            let refresher = CLAUDE_REFRESHER.get_or_init(usage::refresh::ClaudeCliRefresher::new);
-            Ok(
-                usage::build_with_cli_refresh(&config_dir, &provider, refresher, dead_credentials)
-                    .await,
-            )
-        }
-        AppKind::Codex => {
-            // app-server refreshes its own token per call, so no external
-            // refresher dance is needed.
-            Ok(usage::build(&config_dir, &CodexQuotaProvider).await)
-        }
-    }
-}
-
-/// The sessions profile `profile_id` (or `default:<app>`) owns. Async so a
-/// Codex listing can await `codex app-server`; a Claude listing walks every
-/// transcript of every profile of the app on a blocking thread.
-#[tauri::command]
-pub async fn list_sessions(profile_id: String) -> AppResult<SessionList> {
-    sessions::list_sessions(sessions::home_for(&profile_id)?).await
-}
-
-fn resolve_app(profile_id: &str) -> AppResult<AppKind> {
-    if let Some(kind) = AppKind::from_default_id(profile_id) {
-        return Ok(kind);
-    }
-    let all = profiles::load()?;
-    all.into_iter()
-        .find(|profile| profile.id == profile_id)
-        .map(|profile| profile.app)
-        .ok_or_else(|| AppError::NotFound(format!("profile {profile_id} not found")))
-}
-
-fn resolve_cli_config_dir(profile_id: &str) -> AppResult<PathBuf> {
-    if let Some(kind) = AppKind::from_default_id(profile_id) {
-        return stock_cli_config_dir(spec(kind));
-    }
-    let profile_root = profile_data_dir(profile_id)?;
-    Ok(profile_root.join("cli-config"))
-}
-
-#[cfg(test)]
-mod usage_routing_tests {
-    use super::*;
-
-    #[test]
-    fn resolve_cli_config_dir_for_default_claude_points_at_dot_claude() {
-        let resolved = resolve_cli_config_dir("default:claude").expect("home resolvable");
-        assert!(resolved.ends_with(".claude"));
-        let parent = resolved.parent().expect("has parent");
-        assert_eq!(parent, dirs::home_dir().unwrap().as_path());
-    }
-
-    #[test]
-    fn resolve_cli_config_dir_for_default_codex_points_at_dot_codex() {
-        let resolved = resolve_cli_config_dir("default:codex").expect("home resolvable");
-        assert!(resolved.ends_with(".codex"));
-    }
-
-    #[test]
-    fn resolve_cli_config_dir_for_managed_id_is_per_profile() {
-        let resolved = resolve_cli_config_dir("some-managed-id").expect("ok");
-        assert!(resolved.ends_with("cli-config"));
-    }
-}
-
 #[cfg(test)]
 mod cli_login_tests {
     use super::*;
@@ -1427,92 +1050,4 @@ mod running_wrapper_tests {
         plain_result.unwrap();
         unknown_result.unwrap();
     }
-}
-
-/// What stands between session `session_id` of profile `profile_id` (or
-/// `default:<app>`) and `action`: a reason only the user can clear, or the
-/// desktop app that has to quit first. Async so a Codex check can await
-/// `codex app-server`.
-#[tauri::command]
-pub async fn check_session_action(
-    profile_id: String,
-    session_id: String,
-    action: SessionAction,
-) -> AppResult<ActionCheck> {
-    sessions::actions::check(&profile_id, &session_id, action).await
-}
-
-/// Archive session `session_id` of profile `profile_id` (or `default:<app>`),
-/// quitting the desktop app in the way first if `quit_app`. Async, as quitting
-/// the app is waited for and a Codex write awaits `codex app-server`.
-#[tauri::command]
-pub async fn archive_session(
-    profile_id: String,
-    session_id: String,
-    quit_app: bool,
-) -> AppResult<()> {
-    sessions::actions::archive(&profile_id, &session_id, quit_app).await
-}
-
-/// What moving session `session_id` of profile `profile_id` (or
-/// `default:<app>`) to profile `destination_id` would do, without doing any
-/// of it. Async, as it reads every profile's sessions on a blocking thread.
-#[tauri::command]
-pub async fn plan_session_move(
-    profile_id: String,
-    session_id: String,
-    destination_id: String,
-) -> AppResult<MovePlan> {
-    sessions::actions::plan_move(&profile_id, &session_id, &destination_id).await
-}
-
-/// Move session `session_id` of profile `profile_id` (or `default:<app>`) to
-/// profile `destination_id`: copy it there, then archive it here. A newer
-/// copy at the destination is only replaced if `replace_newer`; the desktop
-/// apps in the way are quit first if `quit_apps`.
-#[tauri::command]
-pub async fn move_session(
-    profile_id: String,
-    session_id: String,
-    destination_id: String,
-    replace_newer: bool,
-    quit_apps: bool,
-) -> AppResult<MoveReport> {
-    sessions::actions::move_session(
-        &profile_id,
-        &session_id,
-        &destination_id,
-        replace_newer,
-        quit_apps,
-    )
-    .await
-}
-
-/// What stands between the sessions of profile `profile_id` (or
-/// `default:<app>`) that need repair and their repair: the profile's desktop
-/// app, when it runs. Async, as it reads every profile's sessions on a
-/// blocking thread.
-#[tauri::command]
-pub async fn check_session_repair(profile_id: String) -> AppResult<ActionCheck> {
-    sessions::actions::check_repair(&profile_id).await
-}
-
-/// Repair the sessions of profile `profile_id` (or `default:<app>`) that its
-/// desktop app started before the profile had its own folder: move their
-/// transcripts into it. The profile's desktop app is quit first if
-/// `quit_app`. Async, as quitting the app is waited for.
-#[tauri::command]
-pub async fn repair_sessions(profile_id: String, quit_app: bool) -> AppResult<RepairReport> {
-    sessions::actions::repair_sessions(&profile_id, quit_app).await
-}
-
-/// Restore archived session `session_id` of profile `profile_id` (or
-/// `default:<app>`), quitting the desktop app in the way first if `quit_app`.
-#[tauri::command]
-pub async fn restore_session(
-    profile_id: String,
-    session_id: String,
-    quit_app: bool,
-) -> AppResult<()> {
-    sessions::actions::restore(&profile_id, &session_id, quit_app).await
 }

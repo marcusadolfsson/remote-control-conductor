@@ -330,7 +330,7 @@ async fn a_revoked_client_is_told_so_and_removing_a_host_unpairs_it() {
 }
 
 #[tokio::test]
-async fn browses_the_hosts_folders_and_checks_session_ids_before_sending() {
+async fn browses_the_hosts_folders_inside_what_it_allows() {
     let server = start_server().await;
     let dir = tempfile::tempdir().unwrap();
     let list = list_in(&dir);
@@ -345,22 +345,6 @@ async fn browses_the_hosts_folders_and_checks_session_ids_before_sending() {
         .await
         .unwrap_err();
     assert_eq!(code_of(outside), "forbidden_path");
-
-    let bad = resume(&list, &secrets, &host.id, "work", "../../x", true)
-        .await
-        .unwrap_err();
-    assert!(matches!(bad, AppError::Validation(_)));
-    let unknown = resume(
-        &list,
-        &secrets,
-        &host.id,
-        "work",
-        "00000000-0000-0000-0000-000000000000",
-        true,
-    )
-    .await
-    .unwrap_err();
-    assert_eq!(code_of(unknown), "not_found");
 }
 
 #[tokio::test]

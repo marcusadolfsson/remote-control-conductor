@@ -2,7 +2,7 @@ import type { RemoteAccount, RemoteHost } from '@/lib/types'
 
 import { Fragment } from 'react'
 
-import { MoreHorizontal, Plus, Radio, Server } from 'lucide-react'
+import { MoreHorizontal, Radio, Server } from 'lucide-react'
 
 import { cn } from '@/design'
 import {
@@ -23,7 +23,7 @@ import { isMacHost } from '../lib/mac-host'
 import { sublineParts } from '../lib/profile-subline'
 
 /** A dialog the profile's header opens. */
-export type ProfileDialog = 'start' | 'server' | 'signIn' | 'signOut' | 'switch' | 'edit' | 'delete'
+export type ProfileDialog = 'server' | 'signIn' | 'signOut' | 'switch' | 'edit' | 'delete'
 
 type RemoteProfileHeaderProps = {
   /** The host the profile is on. */
@@ -61,11 +61,11 @@ const toneClasses = { danger: 'text-red', warning: 'text-amber', quiet: 'text-mu
 
 /**
  * A remote profile's header: its color (or the host's glyph), whose account
- * it is and for how long, New session, and its rarer actions in a menu.
+ * it is and for how long, Start server…, and its rarer actions in a menu.
  */
 export function RemoteProfileHeader({ host, name, account, offline, onOpen }: RemoteProfileHeaderProps) {
   const color = host.profiles?.[name]?.color ?? null
-  // A shared Mac runs servers, not sessions: its main action starts one.
+  // A shared Mac's profiles are this Mac's: they're managed there, not here.
   const macHost = isMacHost(useRemoteHostInfo(host.id).data)
   return (
     <ProfileDetailHeader
@@ -77,14 +77,10 @@ export function RemoteProfileHeader({ host, name, account, offline, onOpen }: Re
           type="button"
           className={headerControlClasses}
           disabled={offline || !account}
-          onClick={() => onOpen(macHost ? 'server' : 'start')}
+          onClick={() => onOpen('server')}
         >
-          {macHost ? (
-            <Radio aria-hidden className="h-3.5 w-3.5" strokeWidth={1.9} />
-          ) : (
-            <Plus aria-hidden className="h-3.5 w-3.5" strokeWidth={1.9} />
-          )}
-          {macHost ? 'Start server…' : 'New session'}
+          <Radio aria-hidden className="h-3.5 w-3.5" strokeWidth={1.9} />
+          Start server…
         </button>
       }
       menu={account && !offline && !macHost ? <ProfileMenu account={account} onOpen={onOpen} /> : undefined}
@@ -134,10 +130,6 @@ function ProfileMenu({ account, onOpen }: ProfileMenuProps) {
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-52">
-        <DropdownMenuItem className="px-2 py-1.5 text-[12px]" onSelect={() => onOpen('server')}>
-          Remote Control server…
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
         <DropdownMenuItem className="px-2 py-1.5 text-[12px]" onSelect={() => onOpen('edit')}>
           Edit profile…
         </DropdownMenuItem>

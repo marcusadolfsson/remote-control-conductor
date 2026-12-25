@@ -16,7 +16,7 @@ const headingClasses = 'font-mono text-[10px] font-medium uppercase tracking-[0.
 
 /**
  * The app's MCP server: Claude Desktop and Claude Code start it themselves,
- * with `<app> mcp`, to manage profiles and sessions. One button adds it to
+ * with `<app> mcp`, to manage profiles and Remote Control servers. One button adds it to
  * every Claude profile; the commands are here to set it up by hand too.
  */
 export function McpSection() {
@@ -37,9 +37,9 @@ export function McpSection() {
       </div>
       <div className="space-y-3 rounded-xl border border-border-soft px-4 py-3.5 text-[12.5px]">
         <p className="text-muted">
-          Let Claude manage your profiles and sessions: list them, start, stop and restart sessions on your hosts, read
-          a session&apos;s window, and move sessions between accounts. Claude starts the server itself, so this app
-          doesn&apos;t need to be open.
+          Let Claude manage your Remote Control servers: list them with the sessions they serve, start and stop them on
+          this Mac and your hosts, read and answer a server&apos;s window, and open a session in the Claude app. Claude
+          starts the server itself, so this app doesn&apos;t need to be open.
         </p>
         {install.isError ? (
           <p role="alert" className="text-meta text-red">

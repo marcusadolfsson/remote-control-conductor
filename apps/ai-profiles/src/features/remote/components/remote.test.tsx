@@ -1,4 +1,4 @@
-import type { RemoteAccount, RemoteHost, RemoteSession, RemoteTransferReport } from '@/lib/types'
+import type { RcServer, RemoteAccount, RemoteHost, RemoteSession } from '@/lib/types'
 
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -8,36 +8,23 @@ import { ToastProvider } from '@/design'
 import {
   copyToClipboard,
   openExternalUrl,
-  remoteArchivedSessions,
-  remoteArchiveSession,
   remoteCreateAccount,
   remoteDeleteAccount,
-  remoteDeleteArchive,
   remoteHostInfo,
   remoteListAccounts,
   remoteListDirs,
   remoteListHosts,
+  remoteListRcServers,
   remoteListSessions,
   remoteLoginCancel,
   remoteLoginStart,
   remoteLoginSubmit,
   remoteLogout,
-  remoteNewSession,
   remoteOpenInClaude,
   remoteOpenInTerminal,
   remotePairHost,
   remotePreviewPairing,
   remoteRenameAccount,
-  remoteRenameSession,
-  remoteRestartSession,
-  remoteRestoreSession,
-  remoteResumeSession,
-  remoteStopSession,
-  remoteTransferPlan,
-  remoteTransferProgress,
-  remoteTransferSession,
-  remoteWindowKeys,
-  remoteWindowScreen,
 } from '@/lib/commands'
 import { renderWithQuery } from '@/test/render-with-query'
 
@@ -57,22 +44,10 @@ vi.mock('@/lib/commands', async () => {
     remoteHostInfo: vi.fn(),
     remoteListAccounts: vi.fn(),
     remoteListSessions: vi.fn(),
+    remoteListRcServers: vi.fn(),
     remotePreviewPairing: vi.fn(),
     remotePairHost: vi.fn(),
     remoteListDirs: vi.fn(),
-    remoteNewSession: vi.fn(),
-    remoteResumeSession: vi.fn(),
-    remoteRestartSession: vi.fn(),
-    remoteStopSession: vi.fn(),
-    remoteTransferPlan: vi.fn(),
-    remoteTransferSession: vi.fn(),
-    remoteTransferProgress: vi.fn(async () => null),
-    remoteRenameSession: vi.fn(),
-    remoteMergeMemory: vi.fn(),
-    remoteArchiveSession: vi.fn(),
-    remoteArchivedSessions: vi.fn(async () => []),
-    remoteRestoreSession: vi.fn(),
-    remoteDeleteArchive: vi.fn(),
     remoteCreateAccount: vi.fn(),
     remoteSetProfileColor: vi.fn(async () => host),
     remoteLogout: vi.fn(),
@@ -132,6 +107,20 @@ function session(overrides: Partial<RemoteSession> = {}): RemoteSession {
   }
 }
 
+function rcServer(overrides: Partial<RcServer> = {}): RcServer {
+  return {
+    pid: 4121,
+    folder: '/home/marcus/brain',
+    name: 'brain (xJOPA)',
+    spawn: 'same-dir',
+    sessions: 1,
+    window: { session: 'ai', windowId: '@9', paneId: '%9' },
+    environmentUrl: null,
+    attention: null,
+    ...overrides,
+  }
+}
+
 beforeEach(() => {
   vi.mocked(remoteListHosts).mockResolvedValue([host])
   vi.mocked(remoteHostInfo).mockResolvedValue({
@@ -149,7 +138,6 @@ beforeEach(() => {
   vi.mocked(remoteListSessions).mockReset()
   vi.mocked(copyToClipboard).mockClear()
   vi.mocked(remoteOpenInTerminal).mockClear()
-  vi.mocked(remoteStopSession).mockClear()
 })
 
 describe('RemoteHostSection', () => {
@@ -208,18 +196,17 @@ describe('RemoteHostSection', () => {
 })
 
 describe('RemoteAccountDetail', () => {
-  it('shows whose account it is and its sessions, with how to reach a running one', async () => {
+  beforeEach(() => {
+    vi.mocked(remoteListRcServers).mockReset()
+  })
+
+  it('shows whose account it is and its servers, each with the sessions it serves', async () => {
     vi.mocked(remoteListAccounts).mockResolvedValue([account()])
+    vi.mocked(remoteListRcServers).mockResolvedValue([rcServer()])
     vi.mocked(remoteListSessions).mockResolvedValue([
-      session(),
-      session({
-        id: 's2',
-        title: null,
-        lastPrompt: 'fix the tests',
-        running: false,
-        window: null,
-        remoteControl: false,
-      }),
+      session({ served: true, cwd: '/home/marcus/brain' }),
+      // Started from the CLI: not this app's business any more.
+      session({ id: 's2', title: 'From the CLI', cwd: '/home/marcus/other' }),
     ])
     renderWithQuery(
       <ToastProvider>
@@ -228,41 +215,18 @@ describe('RemoteAccountDetail', () => {
     )
 
     expect(await screen.findByText('27 days left')).toBeInTheDocument()
-    expect(await screen.findByText('Brain-Dev-Server')).toBeInTheDocument()
-    // Remote Control is connected: it can be opened in the Claude app.
-    expect(screen.getByRole('button', { name: 'Open in Claude' })).toBeInTheDocument()
-    expect(screen.getByText('fix the tests')).toBeInTheDocument()
-    expect(await screen.findAllByText('~/brain')).toHaveLength(2)
-    const runningList = screen.getByRole('list', { name: 'Running sessions' })
-    expect(within(runningList).getByText('Brain-Dev-Server')).toBeInTheDocument()
-    const previousList = screen.getByRole('list', { name: 'Previous sessions' })
-    expect(within(previousList).getByText('fix the tests')).toBeInTheDocument()
-    // Second to last, before the row's menu, so it lines up with Stop in the running rows.
-    const previousButtons = within(previousList).getAllByRole('button')
-    expect(previousButtons[previousButtons.length - 2]).toHaveAccessibleName('Resume')
-    expect(previousButtons[previousButtons.length - 1]).toHaveAccessibleName('More for this session')
-    expect(within(runningList).queryByRole('button', { name: /Resume/ })).toBeNull()
-
-    // Only the running session has a window to open. Terminal opens it, and
-    // copies the command too.
-    expect(screen.getAllByRole('button', { name: 'Open its window' })).toHaveLength(1)
-    const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: 'Open its window' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Brain-Dev-Server' })
-    await user.click(within(dialog).getByRole('button', { name: /Open in Terminal/ }))
-    expect(copyToClipboard).toHaveBeenCalledWith("ssh -t xjopa1 'tmux attach -t 0 \\; select-window -t @1'")
-    expect(remoteOpenInTerminal).toHaveBeenCalledWith({
-      hostId: 'h1',
-      attachCommand: 'tmux attach -t 0 \\; select-window -t @1',
-    })
+    expect(await screen.findByText('brain (xJOPA)')).toBeInTheDocument()
+    const served = await screen.findByRole('list', { name: 'Sessions it serves' })
+    expect(within(served).getByText('Brain-Dev-Server')).toBeInTheDocument()
+    expect(within(served).getByRole('button', { name: 'Open in Claude' })).toBeInTheDocument()
+    expect(screen.queryByText('From the CLI')).toBeNull()
+    expect(screen.queryByRole('button', { name: /New session/ })).toBeNull()
   })
 
-  it('opens a Remote Control session in the Claude app signed in as the profile', async () => {
+  it('opens a served session in the Claude app signed in as the profile', async () => {
     vi.mocked(remoteListAccounts).mockResolvedValue([account()])
-    vi.mocked(remoteListSessions).mockResolvedValue([
-      session(),
-      session({ id: 's2', title: 'No RC', remoteControl: false, bridgeSessionId: null }),
-    ])
+    vi.mocked(remoteListRcServers).mockResolvedValue([rcServer()])
+    vi.mocked(remoteListSessions).mockResolvedValue([session({ served: true })])
     vi.mocked(remoteOpenInClaude)
       .mockResolvedValueOnce({ app: 'Claude (Marcus2)', web: null, note: null })
       .mockResolvedValueOnce({ app: null, web: 'https://claude.ai/code/session_01abc', note: null })
@@ -272,9 +236,7 @@ describe('RemoteAccountDetail', () => {
       </ToastProvider>,
     )
     const user = userEvent.setup()
-    const buttons = await screen.findAllByRole('button', { name: 'Open in Claude' })
-    expect(buttons).toHaveLength(1)
-    await user.click(buttons[0])
+    await user.click(await screen.findByRole('button', { name: 'Open in Claude' }))
     await waitFor(() =>
       expect(remoteOpenInClaude).toHaveBeenCalledWith({
         email: 'marcus@example.com',
@@ -287,454 +249,41 @@ describe('RemoteAccountDetail', () => {
     expect(await screen.findByText('No Claude app here is signed in as marcus@example.com.')).toBeInTheDocument()
   })
 
-  it('spins while a session stops', async () => {
+  it('shows a spinner where Open in Claude will be, until Remote Control connects', async () => {
     vi.mocked(remoteListAccounts).mockResolvedValue([account()])
-    vi.mocked(remoteListSessions).mockResolvedValue([session()])
-    let finishStop: (wasRunning: boolean) => void = () => {}
-    vi.mocked(remoteStopSession).mockReturnValue(
-      new Promise((resolve) => {
-        finishStop = resolve
-      }),
-    )
-    renderWithQuery(
-      <ToastProvider>
-        <RemoteAccountDetail hostId="h1" account="marcus2" />
-      </ToastProvider>,
-    )
-    const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: 'Stop' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Stop this session?' })
-    await user.click(within(dialog).getByRole('button', { name: /^Stop/ }))
-
-    const running = screen.getByRole('list', { name: 'Running sessions' })
-    expect(await within(running).findByText('Stopping…')).toBeInTheDocument()
-    expect(within(running).getByRole('button', { name: 'Stopping' })).toBeDisabled()
-
-    finishStop(true)
-    expect((await screen.findAllByText('Stopped')).length).toBeGreaterThan(0)
-    expect(within(running).queryByText('Stopping…')).toBeNull()
-  })
-
-  it('says a session nothing was said in leaves the list once stopped', async () => {
-    vi.mocked(remoteListAccounts).mockResolvedValue([account()])
-    vi.mocked(remoteListSessions).mockResolvedValue([session({ empty: true, lastPrompt: null })])
-    renderWithQuery(
-      <ToastProvider>
-        <RemoteAccountDetail hostId="h1" account="marcus2" />
-      </ToastProvider>,
-    )
-    const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: 'Stop' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Stop this session?' })
-    expect(within(dialog).getByText(/nothing to resume: it leaves the list/)).toBeInTheDocument()
-    expect(within(dialog).queryByText(/resume it from Previous/)).toBeNull()
-  })
-
-  it('says which running sessions wait on a restart to take the installed update', async () => {
-    vi.mocked(remoteListAccounts).mockResolvedValue([account()])
+    vi.mocked(remoteListRcServers).mockResolvedValue([rcServer()])
     vi.mocked(remoteListSessions).mockResolvedValue([
-      session({ updatePending: true, claudeVersion: '2.1.280', installedVersion: '2.1.281' }),
-      session({ id: 's2', title: 'Current', updatePending: false, claudeVersion: '2.1.281' }),
+      session({ served: true, remoteControl: false, bridgeSessionId: null, remoteControlConnecting: true }),
     ])
     renderWithQuery(
       <ToastProvider>
         <RemoteAccountDetail hostId="h1" account="marcus2" />
       </ToastProvider>,
     )
-    const running = await screen.findByRole('list', { name: 'Running sessions' })
-    const badges = await within(running).findAllByText('Restart to update')
-    expect(badges).toHaveLength(1)
-    expect(badges[0].closest('span')).toHaveAttribute('title', expect.stringContaining('2.1.280'))
-    expect(within(running).getByText('2.1.280 → 2.1.281')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Restart all · 1 to update \(2\.1\.281\)/ })).toBeInTheDocument()
+    expect(await screen.findByRole('status', { name: 'Remote Control is connecting' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Open in Claude' })).toBeNull()
   })
 
-  it('stops a running session once asked to, and restarts one', async () => {
+  it('says when it has no servers yet, and starts one from the header', async () => {
     vi.mocked(remoteListAccounts).mockResolvedValue([account()])
-    vi.mocked(remoteListSessions).mockResolvedValue([session()])
-    vi.mocked(remoteStopSession).mockResolvedValue(true)
-    vi.mocked(remoteRestartSession).mockResolvedValue({
-      window: { session: 'ai', windowId: '@7', paneId: '%7' },
-      alreadyRunning: false,
-      sessionId: 's1',
-      remoteControlName: 'Brain-Dev-Server',
-      attention: null,
-      attachCommand: 'tmux attach -t ai \\; select-window -t @7',
-    })
-    renderWithQuery(
-      <ToastProvider>
-        <RemoteAccountDetail hostId="h1" account="marcus2" />
-      </ToastProvider>,
-    )
-    const user = userEvent.setup()
-
-    await user.click(await screen.findByRole('button', { name: 'Stop' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Stop this session?' })
-    expect(remoteStopSession).not.toHaveBeenCalled()
-    await user.click(within(dialog).getByRole('button', { name: /^Stop/ }))
-    await waitFor(() =>
-      expect(remoteStopSession).toHaveBeenCalledWith({ hostId: 'h1', account: 'marcus2', sessionId: 's1' }),
-    )
-
-    await user.click(screen.getByRole('button', { name: 'Restart' }))
-    await waitFor(() =>
-      expect(remoteRestartSession).toHaveBeenCalledWith({
-        hostId: 'h1',
-        account: 'marcus2',
-        sessionId: 's1',
-        trustFolder: true,
-      }),
-    )
-    expect(await screen.findByText('Restarted on xjopa1')).toBeInTheDocument()
-  })
-
-  it('restarts every running session, one after another, once asked to', async () => {
-    vi.mocked(remoteListAccounts).mockResolvedValue([account()])
-    vi.mocked(remoteListSessions).mockResolvedValue([
-      session(),
-      session({ id: 's2', title: 'Second', window: { session: 'mine', windowId: '@2', paneId: '%2' } }),
-    ])
-    vi.mocked(remoteRestartSession).mockReset()
-    vi.mocked(remoteRestartSession).mockResolvedValue({
-      window: { session: 'ai', windowId: '@9', paneId: '%9' },
-      alreadyRunning: false,
-      sessionId: 's1',
-      remoteControlName: null,
-      attention: null,
-      attachCommand: 'tmux attach -t ai \\; select-window -t @9',
-    })
-    renderWithQuery(
-      <ToastProvider>
-        <RemoteAccountDetail hostId="h1" account="marcus2" />
-      </ToastProvider>,
-    )
-    const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: /Restart all/ }))
-    const dialog = await screen.findByRole('dialog', { name: 'Restart 2 running sessions?' })
-    await user.click(within(dialog).getByRole('button', { name: /Restart all/ }))
-    await waitFor(() => expect(remoteRestartSession).toHaveBeenCalledTimes(2))
-    expect(vi.mocked(remoteRestartSession).mock.calls.map(([input]) => input.sessionId)).toEqual(['s1', 's2'])
-    expect(await screen.findByText('Restarted 2 sessions on xjopa1')).toBeInTheDocument()
-  })
-
-  it('passes on what Terminal is going to ask, and says why when ssh can’t get in', async () => {
-    vi.mocked(remoteListAccounts).mockResolvedValue([account()])
-    vi.mocked(remoteListSessions).mockResolvedValue([session()])
-    vi.mocked(remoteOpenInTerminal).mockResolvedValueOnce("Terminal will ask for xjopa1's password.")
-    renderWithQuery(
-      <ToastProvider>
-        <RemoteAccountDetail hostId="h1" account="marcus2" />
-      </ToastProvider>,
-    )
-    const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: 'Open its window' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Brain-Dev-Server' })
-    await user.click(within(dialog).getByRole('button', { name: /Open in Terminal/ }))
-    expect(await screen.findByText("Terminal will ask for xjopa1's password.")).toBeInTheDocument()
-
-    vi.mocked(remoteOpenInTerminal).mockRejectedValueOnce('xjopa1 only accepts SSH keys, and none of this Mac’s.')
-    await user.click(within(dialog).getByRole('button', { name: /Open in Terminal/ }))
-    expect(await screen.findByText('Could not open Terminal.')).toBeInTheDocument()
-  })
-
-  it('exits a running session and moves it to another profile once its questions are answered', async () => {
-    vi.mocked(remoteListAccounts).mockResolvedValue([account(), account({ name: 'home' })])
-    vi.mocked(remoteListSessions).mockResolvedValue([session()])
-    vi.mocked(remoteTransferPlan).mockResolvedValue({
-      sessionId: 's1',
-      source: 'marcus2',
-      destination: 'home',
-      title: 'Brain-Dev-Server',
-      cwd: '/home/marcus/brain',
-      items: [
-        { path: 'projects/-brain/s1', action: 'copy' },
-        { path: 'projects/-brain/s1.jsonl', action: 'replace' },
-      ],
-      destinationNewer: false,
-      memory: [
-        { path: 'new.md', action: 'add', newer: 'source', sourceText: null, destinationText: null },
-        {
-          path: 'rules.md',
-          action: 'conflict',
-          newer: 'source',
-          sourceText: 'marcus2 rule',
-          destinationText: 'home rule',
-        },
-      ],
-      running: [{ account: 'marcus2', pid: 42, sessionId: 's1', cwd: '/home/marcus/brain', exact: true, window: null }],
-      sourceBytes: 174_063_616,
-      archiveBytes: 174_063_616,
-    })
-    let finishMove: (report: RemoteTransferReport) => void = () => {}
-    vi.mocked(remoteTransferSession).mockReturnValue(
-      new Promise((resolve) => {
-        finishMove = resolve
-      }),
-    )
-    vi.mocked(remoteTransferProgress).mockResolvedValue({
-      steps: ['Stopping the session', 'Copying it to home', 'Starting it in home'],
-      current: 1,
-    })
-    renderWithQuery(
-      <ToastProvider>
-        <RemoteAccountDetail hostId="h1" account="marcus2" />
-      </ToastProvider>,
-    )
-    const user = userEvent.setup()
-    await user.click((await screen.findAllByRole('button', { name: 'More for this session' }))[0])
-    await user.click(await screen.findByText('Move to another profile…'))
-    const dialog = await screen.findByRole('dialog', { name: 'Move to another profile' })
-    expect(await within(dialog).findByText(/1 to copy, 1 to replace/)).toBeInTheDocument()
-    const decision = within(dialog).getByText('memory/rules.md')
-    // What needs deciding comes first, though the plan listed it second.
-    expect(
-      decision.compareDocumentPosition(within(dialog).getByText(/add\s+memory\/new\.md/)) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy()
-
-    // It's running: the move exits it first, rather than asking to go ahead.
-    expect(within(dialog).getByText(/Moving exits it first/)).toBeInTheDocument()
-    expect(within(dialog).queryByRole('checkbox', { name: /Move anyway/ })).toBeNull()
-    const move = within(dialog).getByRole('button', { name: /^Exit and move/ })
-    expect(move).toBeEnabled()
-    await user.click(within(dialog).getByRole('button', { name: "home's" }))
-    await user.click(move)
-
-    await waitFor(() =>
-      expect(remoteTransferSession).toHaveBeenCalledWith({
-        hostId: 'h1',
-        account: 'marcus2',
-        sessionId: 's1',
-        request: {
-          to: 'home',
-          stopFirst: true,
-          confirmRunning: false,
-          replaceNewer: false,
-          archiveSource: true,
-          deleteSource: false,
-          resume: true,
-          trustFolder: true,
-          memory: { 'rules.md': { take: 'destination' } },
-          progressId: expect.any(String),
-        },
-      }),
-    )
-    // While it runs, the host says how far it has got.
-    const progress = await within(dialog).findByRole('status', { name: 'Move progress' })
-    expect(await within(progress).findByText('Copying it to home')).toHaveAttribute('aria-current', 'step')
-    expect(within(progress).getByLabelText('Done')).toBeInTheDocument()
-    const progressId = vi.mocked(remoteTransferSession).mock.calls[0][0].request.progressId
-    expect(remoteTransferProgress).toHaveBeenCalledWith({ hostId: 'h1', progressId })
-
-    finishMove({
-      changed: true,
-      backupDir: '/b',
-      memory: ['added    memory/new.md', "kept     memory/rules.md  (home's)"],
-      archivedTo: '/a',
-      freedBytes: null,
-      deleteError: null,
-      launch: null,
-      resumeError: null,
-    })
-    expect(await screen.findByText('Moved to home')).toBeInTheDocument()
-  })
-
-  it('deletes the copy left behind when asked to', async () => {
-    vi.mocked(remoteListAccounts).mockResolvedValue([account(), account({ name: 'home' })])
-    vi.mocked(remoteListSessions).mockResolvedValue([session({ running: false, window: null, remoteControl: false })])
-    vi.mocked(remoteTransferPlan).mockResolvedValue({
-      sessionId: 's1',
-      source: 'marcus2',
-      destination: 'home',
-      title: 'Brain-Dev-Server',
-      cwd: '/home/marcus/brain',
-      items: [{ path: 'projects/-brain/s1.jsonl', action: 'copy' }],
-      destinationNewer: false,
-      memory: [],
-      running: [],
-      sourceBytes: 174_063_616,
-      archiveBytes: 174_063_616,
-    })
-    vi.mocked(remoteTransferSession).mockResolvedValue({
-      changed: true,
-      backupDir: null,
-      memory: [],
-      archivedTo: null,
-      freedBytes: 174_063_616,
-      deleteError: null,
-      launch: null,
-      resumeError: null,
-    })
-    renderWithQuery(
-      <ToastProvider>
-        <RemoteAccountDetail hostId="h1" account="marcus2" />
-      </ToastProvider>,
-    )
-    const user = userEvent.setup()
-    await user.click((await screen.findAllByRole('button', { name: 'More for this session' }))[0])
-    await user.click(await screen.findByText('Move to another profile…'))
-    const dialog = await screen.findByRole('dialog', { name: 'Move to another profile' })
-    const choice = within(dialog).getByRole('group', { name: /The session on marcus2/ })
-    // Archiving stays the default: it can be undone, and says what it keeps.
-    expect(await within(choice).findByRole('radio', { name: /Archive it \(up to 166 MB\)/ })).toBeChecked()
-    // Keeping both forks the session, and moving it back doesn't merge them.
-    await user.click(within(choice).getByRole('radio', { name: /Keep it/ }))
-    expect(within(choice).getByRole('note')).toHaveTextContent(/forks the session/)
-    await user.click(within(choice).getByRole('radio', { name: /^Delete it/ }))
-    expect(within(choice).queryByRole('note')).toBeNull()
-    expect(
-      within(choice).getByText(/other sessions in marcus2 may use them, and home has its own copies now/),
-    ).toBeInTheDocument()
-    await user.click(within(dialog).getByRole('button', { name: /^Move/ }))
-
-    await waitFor(() =>
-      expect(remoteTransferSession).toHaveBeenCalledWith(
-        expect.objectContaining({
-          request: expect.objectContaining({ archiveSource: false, deleteSource: true }),
-        }),
-      ),
-    )
-    expect((await screen.findAllByText(/Deleted the copy in marcus2\./)).length).toBeGreaterThan(0)
-  })
-
-  it('shows a moved session that is waiting from the profile it moved to', async () => {
-    vi.mocked(remoteListAccounts).mockResolvedValue([account(), account({ name: 'home' })])
-    vi.mocked(remoteListSessions).mockResolvedValue([session({ running: false, window: null, remoteControl: false })])
-    vi.mocked(remoteTransferPlan).mockResolvedValue({
-      sessionId: 's1',
-      source: 'marcus2',
-      destination: 'home',
-      title: null,
-      cwd: '/home/marcus/brain',
-      items: [{ path: 'projects/-brain/s1.jsonl', action: 'copy' }],
-      destinationNewer: false,
-      memory: [],
-      running: [],
-      sourceBytes: 2048,
-      archiveBytes: 2048,
-    })
-    vi.mocked(remoteTransferSession).mockResolvedValue({
-      changed: true,
-      backupDir: null,
-      memory: [],
-      archivedTo: null,
-      freedBytes: null,
-      deleteError: null,
-      launch: {
-        window: { session: 'ai', windowId: '@16', paneId: '%16' },
-        alreadyRunning: false,
-        sessionId: 's1',
-        remoteControlName: null,
-        attention: { kind: 'trustPermissions', text: 'This folder pre-approves 10 tool permissions' },
-        attachCommand: 'tmux attach -t ai \\; select-window -t @16',
-      },
-      resumeError: null,
-    })
-    vi.mocked(remoteWindowScreen).mockResolvedValue({
-      text: 'Quick safety check',
-      width: 80,
-      height: 24,
-      sessionId: null,
-      remoteControl: false,
-    })
-    renderWithQuery(
-      <ToastProvider>
-        <RemoteAccountDetail hostId="h1" account="marcus2" />
-      </ToastProvider>,
-    )
-    const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: 'More for this session' }))
-    await user.click(await screen.findByText('Move to another profile…'))
-    const dialog = await screen.findByRole('dialog', { name: 'Move to another profile' })
-    await within(dialog).findByText(/1 to copy/)
-    await user.click(within(dialog).getByRole('button', { name: /^Move/ }))
-    await waitFor(() =>
-      expect(remoteWindowScreen).toHaveBeenCalledWith({ hostId: 'h1', account: 'home', windowId: '@16' }),
-    )
-    expect(remoteWindowScreen).not.toHaveBeenCalledWith(expect.objectContaining({ account: 'marcus2' }))
-  })
-
-  it('deletes an archive for good once asked, saying what that frees', async () => {
-    vi.mocked(remoteListAccounts).mockResolvedValue([account()])
+    vi.mocked(remoteListRcServers).mockResolvedValue([])
     vi.mocked(remoteListSessions).mockResolvedValue([])
-    vi.mocked(remoteArchivedSessions).mockResolvedValue([
-      {
-        id: 's9',
-        archive: '20260101-120000-archived',
-        stamp: '20260101-120000',
-        title: 'Old work',
-        cwd: null,
-        sizeBytes: 174_063_616,
-      },
-    ])
-    vi.mocked(remoteDeleteArchive).mockResolvedValue(174_063_616)
+    vi.mocked(remoteListDirs).mockResolvedValue({
+      path: '/home/marcus',
+      parent: '/home',
+      home: '/home/marcus',
+      entries: [],
+      truncated: false,
+    })
     renderWithQuery(
       <ToastProvider>
         <RemoteAccountDetail hostId="h1" account="marcus2" />
       </ToastProvider>,
     )
+    expect(await screen.findByText(/No Remote Control servers yet/)).toBeInTheDocument()
     const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: 'Archived 1 · 166 MB' }))
-    const archived = screen.getByRole('list', { name: 'Archived sessions' })
-    await user.click(within(archived).getByRole('button', { name: 'Delete' }))
-
-    const dialog = await screen.findByRole('dialog', { name: 'Delete this archive?' })
-    expect(within(dialog).getByText(/can't be restored/)).toBeInTheDocument()
-    expect(remoteDeleteArchive).not.toHaveBeenCalled()
-    await user.click(within(dialog).getByRole('button', { name: /Delete, freeing 166 MB/ }))
-    await waitFor(() =>
-      expect(remoteDeleteArchive).toHaveBeenCalledWith({
-        hostId: 'h1',
-        account: 'marcus2',
-        sessionId: 's9',
-        archive: '20260101-120000-archived',
-      }),
-    )
-    expect((await screen.findAllByText('Deleted, freeing 166 MB')).length).toBeGreaterThan(0)
-  })
-
-  it('archives a previous session after asking, and restores an archived one', async () => {
-    vi.mocked(remoteListAccounts).mockResolvedValue([account()])
-    vi.mocked(remoteListSessions).mockResolvedValue([session({ running: false, window: null, remoteControl: false })])
-    vi.mocked(remoteArchiveSession).mockResolvedValue('/archived')
-    vi.mocked(remoteArchivedSessions).mockResolvedValue([
-      {
-        id: 's9',
-        archive: '20260101-120000-archived',
-        stamp: '20260101-120000',
-        title: 'Old work',
-        cwd: null,
-        sizeBytes: 174_063_616,
-      },
-    ])
-    vi.mocked(remoteRestoreSession).mockResolvedValue('/restored')
-    renderWithQuery(
-      <ToastProvider>
-        <RemoteAccountDetail hostId="h1" account="marcus2" />
-      </ToastProvider>,
-    )
-    const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: 'Archive' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Archive this session?' })
-    await user.click(within(dialog).getByRole('button', { name: /^Archive/ }))
-    await waitFor(() =>
-      expect(remoteArchiveSession).toHaveBeenCalledWith({ hostId: 'h1', account: 'marcus2', sessionId: 's1' }),
-    )
-
-    // What the archives take, so their size can be watched.
-    await user.click(await screen.findByRole('button', { name: 'Archived 1 · 166 MB' }))
-    const archived = screen.getByRole('list', { name: 'Archived sessions' })
-    expect(within(archived).getByText('Old work')).toBeInTheDocument()
-    expect(within(archived).getByText('166 MB')).toBeInTheDocument()
-    await user.click(within(archived).getByRole('button', { name: /Restore/ }))
-    await waitFor(() =>
-      expect(remoteRestoreSession).toHaveBeenCalledWith({
-        hostId: 'h1',
-        account: 'marcus2',
-        sessionId: 's9',
-        archive: '20260101-120000-archived',
-      }),
-    )
+    await user.click(screen.getByRole('button', { name: /Start server/ }))
+    expect(await screen.findByRole('dialog', { name: 'Remote Control server' })).toBeInTheDocument()
   })
 
   it('says when the account is gone and when the host is not paired', async () => {
@@ -806,97 +355,6 @@ describe('PairHostDialog', () => {
     await user.type(screen.getByLabelText('Pairing code'), 'hello')
     expect(await screen.findByText("that isn't a Remote Control Conductor pairing code")).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /^Pair/ })).toBeDisabled()
-  })
-})
-
-describe('RemoteAccountDetail — starting sessions', () => {
-  const launch = {
-    window: { session: 'ai', windowId: '@4', paneId: '%9' },
-    alreadyRunning: false,
-    sessionId: 's2',
-    remoteControlName: null,
-    attention: null,
-    attachCommand: 'tmux attach -t ai \\; select-window -t @4',
-  }
-
-  it('resumes a session that isn’t running, and says where', async () => {
-    vi.mocked(remoteListAccounts).mockResolvedValue([account()])
-    vi.mocked(remoteListSessions).mockResolvedValue([
-      session({ id: 's2', title: 'Old work', running: false, window: null, remoteControl: false }),
-    ])
-    vi.mocked(remoteResumeSession).mockResolvedValue(launch)
-    renderWithQuery(
-      <ToastProvider>
-        <RemoteAccountDetail hostId="h1" account="marcus2" />
-      </ToastProvider>,
-    )
-    await userEvent.setup().click(await screen.findByRole('button', { name: /Resume/ }))
-    await waitFor(() =>
-      expect(remoteResumeSession).toHaveBeenCalledWith({
-        hostId: 'h1',
-        account: 'marcus2',
-        sessionId: 's2',
-        trustFolder: true,
-      }),
-    )
-    expect(await screen.findByText('Resumed on xjopa1')).toBeInTheDocument()
-  })
-
-  it('shows the window when the session turns out to be running already', async () => {
-    vi.mocked(remoteListAccounts).mockResolvedValue([account()])
-    vi.mocked(remoteListSessions).mockResolvedValue([session({ id: 's2', running: false, window: null })])
-    vi.mocked(remoteResumeSession).mockResolvedValue({ ...launch, alreadyRunning: true })
-    renderWithQuery(
-      <ToastProvider>
-        <RemoteAccountDetail hostId="h1" account="marcus2" />
-      </ToastProvider>,
-    )
-    await userEvent.setup().click(await screen.findByRole('button', { name: /Resume/ }))
-    const dialog = await screen.findByRole('dialog', { name: 'Already running' })
-    expect(within(dialog).getByText("ssh -t xjopa1 'tmux attach -t ai \\; select-window -t @4'")).toBeInTheDocument()
-  })
-
-  it('starts a new session in a picked folder, named, with trust on', async () => {
-    vi.mocked(remoteListAccounts).mockResolvedValue([account()])
-    vi.mocked(remoteListSessions).mockResolvedValue([session({ running: false, window: null })])
-    vi.mocked(remoteListDirs).mockImplementation(async ({ path }) =>
-      path === '/home/marcus/code'
-        ? { path: '/home/marcus/code', parent: '/home/marcus', home: '/home/marcus', entries: [], truncated: false }
-        : {
-            path: '/home/marcus',
-            parent: null,
-            home: '/home/marcus',
-            entries: [{ name: 'code', path: '/home/marcus/code' }],
-            truncated: false,
-          },
-    )
-    vi.mocked(remoteNewSession).mockResolvedValue({ ...launch, remoteControlName: 'Deploy' })
-    renderWithQuery(
-      <ToastProvider>
-        <RemoteAccountDetail hostId="h1" account="marcus2" />
-      </ToastProvider>,
-    )
-    const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: /New session/ }))
-    const dialog = await screen.findByRole('dialog', { name: 'New session' })
-    expect(within(dialog).getByRole('button', { name: '~/brain' })).toBeInTheDocument()
-    await user.click(await within(dialog).findByRole('button', { name: 'code' }))
-    await within(dialog).findByText('~/code')
-    // Named after the folder until someone types a name.
-    await waitFor(() => expect(within(dialog).getByLabelText(/Name/)).toHaveValue('code'))
-    await user.clear(within(dialog).getByLabelText(/Name/))
-    await user.type(within(dialog).getByLabelText(/Name/), 'Deploy')
-    await user.click(within(dialog).getByRole('button', { name: /^Start/ }))
-
-    await waitFor(() =>
-      expect(remoteNewSession).toHaveBeenCalledWith({
-        hostId: 'h1',
-        account: 'marcus2',
-        request: { cwd: '/home/marcus/code', name: 'Deploy', trustFolder: true },
-      }),
-    )
-    // Nothing to answer: no dialog, the list shows it started.
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 })
 
@@ -1011,7 +469,7 @@ describe('profiles on a remote host', () => {
     )
     const user = userEvent.setup()
 
-    expect(await screen.findByText(/^Signed out\. Sessions/)).toBeInTheDocument()
+    expect(await screen.findByText(/^Signed out\. Its Remote Control servers/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /^Sign in$/ }))
     const dialog = await screen.findByRole('dialog', { name: 'Sign in marcus2' })
     await user.type(await within(dialog).findByLabelText('Code'), 'bad')
@@ -1063,259 +521,6 @@ describe('profiles on a remote host', () => {
     await userEvent.setup().click(await screen.findByRole('button', { name: 'More actions' }))
     expect(await screen.findByRole('menuitem', { name: /Sign out/ })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: /Delete profile/ })).not.toBeInTheDocument()
-  })
-})
-
-describe('Remote Control connecting', () => {
-  it('shows a spinner where Open in Claude will be, until Remote Control connects', async () => {
-    vi.mocked(remoteListAccounts).mockResolvedValue([account()])
-    vi.mocked(remoteListSessions).mockResolvedValue([
-      session({ remoteControl: false, bridgeSessionId: null, remoteControlConnecting: true }),
-    ])
-    renderWithQuery(
-      <ToastProvider>
-        <RemoteAccountDetail hostId="h1" account="marcus2" />
-      </ToastProvider>,
-    )
-    expect(await screen.findByRole('status', { name: 'Remote Control is connecting' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Open in Claude' })).toBeNull()
-  })
-})
-
-describe('the terminal button', () => {
-  it('opens a window the server opened live in ai-profiles, with Terminal and the attach command a click away', async () => {
-    vi.mocked(remoteListAccounts).mockResolvedValue([account()])
-    vi.mocked(remoteListSessions).mockResolvedValue([
-      session({ window: { session: 'ai', windowId: '@16', paneId: '%18' } }),
-    ])
-    vi.mocked(remoteWindowScreen).mockResolvedValue({
-      text: 'Done.\n❯ ',
-      width: 80,
-      height: 24,
-      sessionId: 's1',
-      remoteControl: true,
-    })
-    renderWithQuery(
-      <ToastProvider>
-        <RemoteAccountDetail hostId="h1" account="marcus2" />
-      </ToastProvider>,
-    )
-    const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: 'Open its window' }))
-
-    const dialog = await screen.findByRole('dialog', { name: 'Brain-Dev-Server' })
-    const terminal = within(dialog).getByRole('application', { name: 'Window @16 on xjopa1' })
-    expect(await within(terminal).findByText(/Done\./)).toBeInTheDocument()
-    expect(remoteWindowScreen).toHaveBeenCalledWith({ hostId: 'h1', account: 'marcus2', windowId: '@16' })
-    expect(within(dialog).getByRole('button', { name: 'Close' })).toBeInTheDocument()
-
-    await user.click(within(dialog).getByRole('button', { name: /Copy attach command/ }))
-    await waitFor(() =>
-      expect(copyToClipboard).toHaveBeenCalledWith("ssh -t xjopa1 'tmux attach -t ai \\; select-window -t @16'"),
-    )
-    expect(within(dialog).getByRole('button', { name: /Copied/ })).toBeInTheDocument()
-    expect(remoteOpenInTerminal).not.toHaveBeenCalled()
-
-    await user.click(within(dialog).getByRole('button', { name: /Open in Terminal/ }))
-    await waitFor(() =>
-      expect(remoteOpenInTerminal).toHaveBeenCalledWith({
-        hostId: 'h1',
-        attachCommand: 'tmux attach -t ai \\; select-window -t @16',
-      }),
-    )
-  })
-
-  it("says why a window the server didn't open can't be shown, and still offers Terminal", async () => {
-    vi.mocked(remoteListAccounts).mockResolvedValue([account()])
-    vi.mocked(remoteListSessions).mockResolvedValue([session()])
-    vi.mocked(remoteWindowScreen).mockClear()
-    renderWithQuery(
-      <ToastProvider>
-        <RemoteAccountDetail hostId="h1" account="marcus2" />
-      </ToastProvider>,
-    )
-    const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: 'Open its window' }))
-
-    const dialog = await screen.findByRole('dialog', { name: 'Brain-Dev-Server' })
-    expect(within(dialog).getByRole('alert')).toHaveTextContent(
-      /tmux session "0", which Remote Control Conductor didn't start/,
-    )
-    expect(within(dialog).queryByRole('application')).toBeNull()
-    expect(remoteWindowScreen).not.toHaveBeenCalled()
-    await user.click(within(dialog).getByRole('button', { name: /Open in Terminal/ }))
-    await waitFor(() => expect(remoteOpenInTerminal).toHaveBeenCalled())
-  })
-})
-
-describe('renaming a session', () => {
-  it('renames a running session everywhere, and says so when Claude had to add a suffix', async () => {
-    vi.mocked(remoteListAccounts).mockResolvedValue([account()])
-    vi.mocked(remoteListSessions).mockResolvedValue([session({ title: 'Checking identity', named: false })])
-    vi.mocked(remoteRenameSession).mockResolvedValue({ name: 'David game-2', live: true })
-    renderWithQuery(
-      <ToastProvider>
-        <RemoteAccountDetail hostId="h1" account="marcus2" />
-      </ToastProvider>,
-    )
-    const user = userEvent.setup()
-    await user.click((await screen.findAllByRole('button', { name: 'More for this session' }))[0])
-    await user.click(await screen.findByText('Rename…'))
-    const dialog = await screen.findByRole('dialog', { name: 'Rename session' })
-    const input = within(dialog).getByLabelText('Name')
-    // An automatic title isn't a name yet: the field starts empty.
-    expect(input).toHaveValue('')
-    expect(input).toHaveAttribute('placeholder', 'Checking identity')
-    await user.type(input, '  David game  ')
-    await user.click(within(dialog).getByRole('button', { name: /^Rename/ }))
-
-    await waitFor(() =>
-      expect(remoteRenameSession).toHaveBeenCalledWith({
-        hostId: 'h1',
-        account: 'marcus2',
-        sessionId: 's1',
-        name: 'David game',
-      }),
-    )
-    expect(await screen.findByText('Renamed to David game-2')).toBeInTheDocument()
-    expect(screen.getAllByText(/so Claude added a suffix/).length).toBeGreaterThan(0)
-  })
-})
-
-describe('a session left waiting', () => {
-  const prompt =
-    'Quick safety check: Is this a project you created or one you trust?\n ❯ No, exit\n   Yes, I trust this folder\n'
-
-  it('shows what the folder would pre-approve and lets the window be answered from the app', async () => {
-    vi.mocked(remoteListAccounts).mockResolvedValue([account()])
-    vi.mocked(remoteListSessions).mockResolvedValue([session({ id: 's2', running: false, window: null })])
-    vi.mocked(remoteResumeSession).mockResolvedValue({
-      window: { session: 'ai', windowId: '@10', paneId: '%12' },
-      alreadyRunning: false,
-      sessionId: 's2',
-      remoteControlName: null,
-      attention: {
-        kind: 'trustPermissions',
-        text: 'This folder pre-approves 2 tool permissions in .claude/settings.local.json: Bash(sudo cp:*), Bash(sudo nginx:*)',
-      },
-      attachCommand: 'tmux attach -t ai \\; select-window -t @10',
-    })
-    vi.mocked(remoteWindowScreen).mockResolvedValue({
-      text: prompt,
-      width: 80,
-      height: 24,
-      sessionId: null,
-      remoteControl: false,
-    })
-    vi.mocked(remoteWindowKeys).mockResolvedValue({
-      text: 'Welcome to Claude Code',
-      width: 80,
-      height: 24,
-      sessionId: 's2',
-      remoteControl: true,
-    })
-    renderWithQuery(
-      <ToastProvider>
-        <RemoteAccountDetail hostId="h1" account="marcus2" />
-      </ToastProvider>,
-    )
-    const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: /Resume/ }))
-
-    const dialog = await screen.findByRole('dialog', { name: 'Started, and waiting' })
-    expect(within(dialog).getByText(/Bash\(sudo nginx:\*\)/)).toBeInTheDocument()
-    // Done only once the session is going; leaving it is still possible.
-    expect(within(dialog).getByRole('button', { name: /Waiting for Claude/ })).toBeDisabled()
-    expect(within(dialog).getByRole('button', { name: 'Leave it waiting' })).toBeEnabled()
-    const terminal = within(dialog).getByRole('application', { name: 'Window @10 on xjopa1' })
-    expect(await within(terminal).findByText(/Yes, I trust this folder/)).toBeInTheDocument()
-    expect(remoteWindowScreen).toHaveBeenCalledWith({ hostId: 'h1', account: 'marcus2', windowId: '@10' })
-
-    terminal.focus()
-    await user.keyboard('{ArrowDown}{Escape}y{Enter}')
-    await waitFor(() => expect(remoteWindowKeys).toHaveBeenCalledTimes(4))
-    expect(vi.mocked(remoteWindowKeys).mock.calls.map(([input]) => input.keys)).toEqual([
-      [{ key: 'Down' }],
-      [{ key: 'Escape' }],
-      [{ text: 'y' }],
-      [{ key: 'Enter' }],
-    ])
-    // Escape and Enter went to the window, not to the dialog, and once the
-    // window's session registered the dialog says so.
-    expect(await within(terminal).findByText('Welcome to Claude Code')).toBeInTheDocument()
-    expect(await screen.findByRole('dialog', { name: 'Session started' })).toBe(dialog)
-    expect(within(dialog).getByText(/Remote Control connected/)).toBeInTheDocument()
-    expect(within(dialog).getByRole('button', { name: /Done/ })).toBeEnabled()
-
-    await user.click(within(dialog).getByRole('button', { name: 'Press Control-C' }))
-    await waitFor(() =>
-      expect(remoteWindowKeys).toHaveBeenLastCalledWith(expect.objectContaining({ keys: [{ key: 'C-c' }] })),
-    )
-  })
-
-  it('lists a session still at its first prompt as waiting, and opens the prompt to answer it', async () => {
-    vi.mocked(remoteListAccounts).mockResolvedValue([account()])
-    vi.mocked(remoteListSessions).mockResolvedValue([
-      session({
-        id: 's3',
-        running: true,
-        waiting: true,
-        remoteControl: false,
-        window: { session: 'ai', windowId: '@16', paneId: '%18' },
-      }),
-    ])
-    vi.mocked(remoteResumeSession).mockResolvedValue({
-      window: { session: 'ai', windowId: '@16', paneId: '%18' },
-      alreadyRunning: true,
-      sessionId: 's3',
-      remoteControlName: null,
-      attention: { kind: 'trustPermissions', text: 'This folder pre-approves 1 tool permission: Bash(npm test)' },
-      attachCommand: 'tmux attach -t ai \\; select-window -t @16',
-    })
-    vi.mocked(remoteWindowScreen).mockResolvedValue({
-      text: prompt,
-      width: 80,
-      height: 24,
-      sessionId: null,
-      remoteControl: false,
-    })
-    renderWithQuery(
-      <ToastProvider>
-        <RemoteAccountDetail hostId="h1" account="marcus2" />
-      </ToastProvider>,
-    )
-    const running = await screen.findByRole('list', { name: 'Running sessions' })
-    expect(within(running).getByText('Waiting for you')).toBeInTheDocument()
-    await userEvent.setup().click(within(running).getByRole('button', { name: /Answer/ }))
-
-    const dialog = await screen.findByRole('dialog', { name: 'Waiting for you' })
-    expect(within(dialog).getByText(/Bash\(npm test\)/)).toBeInTheDocument()
-    expect(within(dialog).queryByText(/open there already/)).not.toBeInTheDocument()
-  })
-
-  it('says so when the window has closed', async () => {
-    vi.mocked(remoteListAccounts).mockResolvedValue([account()])
-    vi.mocked(remoteListSessions).mockResolvedValue([session({ id: 's2', running: false, window: null })])
-    vi.mocked(remoteResumeSession).mockResolvedValue({
-      window: { session: 'ai', windowId: '@11', paneId: '%13' },
-      alreadyRunning: false,
-      sessionId: 's2',
-      remoteControlName: null,
-      attention: { kind: 'waiting', text: 'Choose the text style' },
-      attachCommand: 'tmux attach -t ai \\; select-window -t @11',
-    })
-    vi.mocked(remoteWindowScreen).mockRejectedValue({
-      kind: 'Remote',
-      code: 'window_gone',
-      message: 'That window has closed.',
-    })
-    renderWithQuery(
-      <ToastProvider>
-        <RemoteAccountDetail hostId="h1" account="marcus2" />
-      </ToastProvider>,
-    )
-    await userEvent.setup().click(await screen.findByRole('button', { name: /Resume/ }))
-    expect(await screen.findByText('The window has closed.')).toBeInTheDocument()
   })
 })
 

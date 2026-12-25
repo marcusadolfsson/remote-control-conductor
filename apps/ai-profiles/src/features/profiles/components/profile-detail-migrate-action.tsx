@@ -14,8 +14,7 @@ type Props = {
  * that used to sit under the pane. The redesigned pane has exactly one
  * container system — header, inset panels, status line — and a bare
  * underlined sentence at the foot belonged to none of it; sitting in the
- * header also puts the action above the fold rather than below the usage
- * meters, whose height moves.
+ * header also puts the action above the fold.
  *
  * The trailing ellipsis follows the platform convention the menu already
  * uses ("Delete profile…"): the click opens a dialog, it does not import

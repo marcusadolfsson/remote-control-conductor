@@ -1,7 +1,6 @@
 import type { AppId } from './app-registry'
 import type {
   AccountStatus,
-  ActionCheck,
   AppMetadata,
   AppState,
   AppStatePatch,
@@ -11,36 +10,21 @@ import type {
   ExistingInstallInfo,
   ExistingInstallSizes,
   HostInfo,
-  HostSettings,
   ImportExistingInput,
   LaunchResult,
   LoginStart,
   McpCommand,
   McpInstalled,
   MigrationBackupInfo,
-  MovePlan,
-  MoveReport,
-  NewRemoteSession,
   PairingPreview,
   PathHookOutcome,
   Profile,
   ProfilePatch,
   ProfilePaths,
-  ProfileUsage,
   RcServer,
   RemoteAccount,
-  RemoteArchivedSession,
   RemoteHost,
-  RemoteLaunch,
-  RemoteMoveProgress,
-  RemoteRenameSessionResult,
   RemoteSession,
-  RemoteTransferPlan,
-  RemoteTransferReport,
-  RemoteTransferRequest,
-  RepairReport,
-  SessionAction,
-  SessionList,
   SharingCode,
   SharingStatus,
   Shell,
@@ -170,10 +154,6 @@ export function openCliLogin(id: string): Promise<void> {
   return invoke('open_cli_login', { id })
 }
 
-export function getProfileUsage(profileId: string): Promise<ProfileUsage> {
-  return invoke<ProfileUsage>('get_profile_usage', { profileId })
-}
-
 export function remoteListHosts(): Promise<Array<RemoteHost>> {
   return invoke<Array<RemoteHost>>('remote_list_hosts')
 }
@@ -198,17 +178,6 @@ export function remoteHostInfo(hostId: string): Promise<HostInfo> {
   return invoke<HostInfo>('remote_host_info', { hostId })
 }
 
-/**
- * Put `remoteControlSuffix` after the Remote Control names host `hostId`
- * gives sessions from now on, in parentheses, or stop (`null`).
- */
-export function remoteSetHostSettings(input: {
-  hostId: string
-  remoteControlSuffix: string | null
-}): Promise<HostSettings> {
-  return invoke<HostSettings>('remote_set_host_settings', input)
-}
-
 export function remoteListAccounts(hostId: string): Promise<Array<RemoteAccount>> {
   return invoke<Array<RemoteAccount>>('remote_list_accounts', { hostId })
 }
@@ -222,14 +191,6 @@ export function remoteListDirs(input: { hostId: string; path?: string }): Promis
     return invoke<DirListing>('local_list_dirs', { path: input.path ?? null })
   }
   return invoke<DirListing>('remote_list_dirs', { hostId: input.hostId, path: input.path ?? null })
-}
-
-export function remoteNewSession(input: {
-  hostId: string
-  account: string
-  request: NewRemoteSession
-}): Promise<RemoteLaunch> {
-  return invoke<RemoteLaunch>('remote_new_session', input)
 }
 
 /** A profile's Remote Control servers on a host. */
@@ -258,111 +219,6 @@ export function remoteStopRcServer(input: { hostId: string; account: string; pid
     return invoke<boolean>('local_stop_rc_server', { profileId: input.account, pid: input.pid })
   }
   return invoke<boolean>('remote_stop_rc_server', input)
-}
-
-/** Ends a running session on the host. Resolves to whether it was running. */
-export function remoteStopSession(input: { hostId: string; account: string; sessionId: string }): Promise<boolean> {
-  return invoke<boolean>('remote_stop_session', input)
-}
-
-/** Stops a session and resumes it, on whatever `claude` the host has now. */
-export function remoteRestartSession(input: {
-  hostId: string
-  account: string
-  sessionId: string
-  trustFolder: boolean
-}): Promise<RemoteLaunch> {
-  return invoke<RemoteLaunch>('remote_restart_session', input)
-}
-
-/** What moving a session to account `to` on its host would do. */
-export function remoteTransferPlan(input: {
-  hostId: string
-  account: string
-  sessionId: string
-  to: string
-}): Promise<RemoteTransferPlan> {
-  return invoke<RemoteTransferPlan>('remote_transfer_plan', input)
-}
-
-/** Move a session to another account on its host. */
-export function remoteTransferSession(input: {
-  hostId: string
-  account: string
-  sessionId: string
-  request: RemoteTransferRequest
-}): Promise<RemoteTransferReport> {
-  return invoke<RemoteTransferReport>('remote_transfer_session', input)
-}
-
-/** Rename a remote session: its title, the host's registry and Remote Control. */
-export function remoteRenameSession(input: {
-  hostId: string
-  account: string
-  sessionId: string
-  name: string
-}): Promise<RemoteRenameSessionResult> {
-  return invoke<RemoteRenameSessionResult>('remote_rename_session', input)
-}
-
-/** How far a move on a host has got; `null` before it starts and once it ends. */
-export function remoteTransferProgress(input: {
-  hostId: string
-  progressId: string
-}): Promise<RemoteMoveProgress | null> {
-  return invoke<RemoteMoveProgress | null>('remote_transfer_progress', input)
-}
-
-/** Ask Claude on the host to merge a memory note a move conflicts on. */
-export function remoteMergeMemory(input: {
-  hostId: string
-  account: string
-  sessionId: string
-  to: string
-  path: string
-}): Promise<string> {
-  return invoke<string>('remote_merge_memory', input)
-}
-
-/** Archive a session on its host. Resolves to where its transcript went. */
-export function remoteArchiveSession(input: { hostId: string; account: string; sessionId: string }): Promise<string> {
-  return invoke<string>('remote_archive_session', input)
-}
-
-export function remoteArchivedSessions(input: {
-  hostId: string
-  account: string
-}): Promise<Array<RemoteArchivedSession>> {
-  return invoke<Array<RemoteArchivedSession>>('remote_archived_sessions', input)
-}
-
-/** Put an archived session back. Resolves to where its transcript went. */
-export function remoteRestoreSession(input: {
-  hostId: string
-  account: string
-  sessionId: string
-  archive: string
-}): Promise<string> {
-  return invoke<string>('remote_restore_session', input)
-}
-
-/** Delete an archived remote session for good. Resolves to what it freed, in bytes. */
-export function remoteDeleteArchive(input: {
-  hostId: string
-  account: string
-  sessionId: string
-  archive: string
-}): Promise<number> {
-  return invoke<number>('remote_delete_archive', input)
-}
-
-export function remoteResumeSession(input: {
-  hostId: string
-  account: string
-  sessionId: string
-  trustFolder: boolean
-}): Promise<RemoteLaunch> {
-  return invoke<RemoteLaunch>('remote_resume_session', input)
 }
 
 export function remoteCreateAccount(input: { hostId: string; name: string }): Promise<RemoteAccount> {
@@ -499,74 +355,4 @@ export function mcpServerCommand(): Promise<McpCommand> {
 
 export function mcpInstall(): Promise<Array<McpInstalled>> {
   return invoke<Array<McpInstalled>>('mcp_install')
-}
-
-/**
- * The sessions profile `profileId` (or `default:<app>`) owns, active and archived.
- */
-export function listSessions(profileId: string): Promise<SessionList> {
-  return invoke<SessionList>('list_sessions', { profileId })
-}
-
-/**
- * What stands between session `sessionId` of profile `profileId` and `action`:
- * a reason only the user can clear, or the desktop app that has to quit first.
- */
-export function checkSessionAction(profileId: string, sessionId: string, action: SessionAction): Promise<ActionCheck> {
-  return invoke<ActionCheck>('check_session_action', { profileId, sessionId, action })
-}
-
-/**
- * Archives session `sessionId` of profile `profileId`, quitting the desktop app
- * in the way first when `quitApp`.
- */
-export function archiveSession(profileId: string, sessionId: string, quitApp: boolean): Promise<void> {
-  return invoke('archive_session', { profileId, sessionId, quitApp })
-}
-
-/**
- * Restores archived session `sessionId` of profile `profileId`, quitting the
- * desktop app in the way first when `quitApp`.
- */
-export function restoreSession(profileId: string, sessionId: string, quitApp: boolean): Promise<void> {
-  return invoke('restore_session', { profileId, sessionId, quitApp })
-}
-
-/**
- * What moving session `sessionId` of profile `profileId` to profile
- * `destinationId` would do, without doing any of it.
- */
-export function planSessionMove(profileId: string, sessionId: string, destinationId: string): Promise<MovePlan> {
-  return invoke<MovePlan>('plan_session_move', { profileId, sessionId, destinationId })
-}
-
-/**
- * Moves session `sessionId` of profile `profileId` to profile `destinationId`:
- * copies it there, then archives it here. A newer copy there is only replaced
- * if `replaceNewer`; the desktop apps in the way are quit first if `quitApps`.
- */
-export function moveSession(
-  profileId: string,
-  sessionId: string,
-  destinationId: string,
-  replaceNewer: boolean,
-  quitApps: boolean,
-): Promise<MoveReport> {
-  return invoke<MoveReport>('move_session', { profileId, sessionId, destinationId, replaceNewer, quitApps })
-}
-
-/**
- * What stands between the sessions of profile `profileId` that need repair and
- * their repair: the profile's desktop app, when it runs.
- */
-export function checkSessionRepair(profileId: string): Promise<ActionCheck> {
-  return invoke<ActionCheck>('check_session_repair', { profileId })
-}
-
-/**
- * Repairs the sessions profile `profileId`'s desktop app started before the
- * profile had its own folder, quitting that app first if `quitApp`.
- */
-export function repairSessions(profileId: string, quitApp: boolean): Promise<RepairReport> {
-  return invoke<RepairReport>('repair_sessions', { profileId, quitApp })
 }

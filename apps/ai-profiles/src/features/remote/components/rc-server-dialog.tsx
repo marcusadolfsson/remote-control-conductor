@@ -1,4 +1,4 @@
-import type { RcServer, RemoteHost, RemoteSession } from '@/lib/types'
+import type { RcServer, RemoteHost } from '@/lib/types'
 
 import { useEffect, useState } from 'react'
 
@@ -8,14 +8,7 @@ import { sessionErrorMessage } from '@/features/profiles/components/session-erro
 import { shortenHomePath } from '@/features/profiles/components/shorten-home-path'
 
 import { useRemoteRcServers, useStartRcServer } from '../api/use-remote'
-import {
-  folderName,
-  labelClasses,
-  PickedFolder,
-  StartFoot,
-  TrustFolderField,
-  useFolderPick,
-} from './new-remote-session-dialog'
+import { folderName, labelClasses, PickedFolder, StartFoot, TrustFolderField, useFolderPick } from './folder-pick'
 
 type Spawn = 'same-dir' | 'worktree'
 
@@ -26,7 +19,7 @@ type RcServerDialogProps = {
   host: RemoteHost
   /** The profile it runs as. */
   account: string
-  /** The folder to open on (a session's), or null for the host's home. */
+  /** The folder to open on, or null for the host's home. */
   initialFolder: string | null
   /** Folders the profile's sessions worked in, most recent first. */
   recentFolders: Array<string>
@@ -92,44 +85,6 @@ export function RcServerDialog({ open, host, account, initialFolder, recentFolde
         ) : null}
       </div>
     </Dialog>
-  )
-}
-
-/**
- * "Remote Control server here…" on a session: offered for a folder no server
- * runs in, on a host new enough to have them, opening the dialog on it.
- */
-export function useServerHere(hostId: string, account: string) {
-  const [folder, setFolder] = useState<string | null>(null)
-  const servers = useRemoteRcServers(hostId, account)
-  const offer = (session: RemoteSession) => {
-    const cwd = session.cwd
-    const offered = servers.isSuccess && cwd !== null && !servers.data.some((server) => server.folder === cwd)
-    return offered ? () => setFolder(cwd) : undefined
-  }
-  return { folder, offer, close: () => setFolder(null) }
-}
-
-type ServerHereDialogProps = {
-  /** The host the session is on. */
-  host: RemoteHost
-  /** Its profile. */
-  account: string
-  /** The folder offered, from {@link useServerHere}. */
-  here: ReturnType<typeof useServerHere>
-}
-
-/** The dialog a session's "Remote Control server here…" opens, on its folder. */
-export function ServerHereDialog({ host, account, here }: ServerHereDialogProps) {
-  return (
-    <RcServerDialog
-      open={here.folder !== null}
-      host={host}
-      account={account}
-      initialFolder={here.folder}
-      recentFolders={here.folder ? [here.folder] : []}
-      onClose={here.close}
-    />
   )
 }
 

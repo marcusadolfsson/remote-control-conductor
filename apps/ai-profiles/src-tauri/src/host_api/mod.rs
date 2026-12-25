@@ -280,11 +280,5 @@ mod tests {
             .await
             .unwrap();
         assert!(none.is_empty());
-        let refused = crate::remote::archived(&list, &secrets, &host.id, "default")
-            .await
-            .unwrap_err();
-        assert!(refused
-            .message()
-            .contains("only its Remote Control servers"));
     }
 }

@@ -1,8 +1,8 @@
 /**
  * Per-app registry (TypeScript mirror of `src-tauri/src/app_kind.rs`).
  *
- * Single source of truth for user-facing surface copy, install links, usage
- * capability, and theming tokens of each managed app. UI reads from
+ * Single source of truth for user-facing surface copy, install links and
+ * theming tokens of each managed app. UI reads from
  * `appSpecs[appId]` so adding an app is config, not new components.
  */
 
@@ -12,28 +12,6 @@ export type AppSurfaceSpec = {
   label: string
   description: string
   installUrl: string
-}
-
-export type AppUsageSpec = {
-  /** Copy shown when the profile is not signed in / has no credentials. */
-  noCredentials: string
-  /** Copy when the access token needs refreshing (re-run the CLI once). */
-  unauthorized: string
-  /** Copy when the upstream service rate-limited the usage request. */
-  rateLimited: string
-  /** Copy when the usage request couldn't reach its data source. */
-  networkError: string
-  /** Labels for the meters this app renders, in render order. */
-  primaryLabel: string
-  primaryShortLabel: string
-  secondaryLabel: string
-  secondaryShortLabel: string
-  /**
-   * Whether this app reports weekly sub-quotas scoped to a single model. Their
-   * labels come from the server (the model changes over time), so the registry
-   * only says whether to render the rows at all.
-   */
-  hasScopedWeekly: boolean
 }
 
 export type AppDockIconSpec = {
@@ -62,15 +40,12 @@ export type AppSpec = {
    * its own identity.
    */
   cliDisplayName: string
-  hasUsage: boolean
   gui: AppSurfaceSpec
   cli: AppSurfaceSpec
   /**
    * What giving a profile of this app its own Dock icon means for it.
    */
   dockIcon: AppDockIconSpec
-  /** Usage-card copy, present only when `hasUsage` is true. */
-  usage: AppUsageSpec | null
   /** CSS custom-property name driving this app's accent. */
   accentVar: string
   // Per-app launch/wrapper identifiers, mirroring the Rust `AppSpec`
@@ -95,7 +70,6 @@ const claude: AppSpec = {
   id: 'claude',
   displayName: 'Claude',
   cliDisplayName: 'Claude',
-  hasUsage: true,
   gui: {
     label: 'Desktop App launcher',
     description: 'Creates /Applications/Claude (Name).app with an isolated user-data directory.',
@@ -110,17 +84,6 @@ const claude: AppSpec = {
   // more, and Cowork won't share a folder with it (#59). Off unless asked for,
   // as for any app it costs something.
   dockIcon: { defaultOn: false, cost: "Cowork can't use folders you attach in this profile." },
-  usage: {
-    noCredentials: 'Sign in to Claude Code once with this profile to see usage.',
-    unauthorized: 'Token refresh needed — run `claude` in a terminal once, then retry.',
-    rateLimited: 'Rate limited by Anthropic. Try again in a few minutes.',
-    networkError: "Couldn't reach Anthropic — check your connection and retry.",
-    primaryLabel: '5-hour window',
-    primaryShortLabel: '5h',
-    secondaryLabel: 'Weekly',
-    secondaryShortLabel: 'W',
-    hasScopedWeekly: true,
-  },
   accentVar: '--color-orange',
   guiBundleName: 'Claude.app',
   cliBinary: 'claude',
@@ -138,7 +101,6 @@ const codex: AppSpec = {
   // displayName / cliDisplayName split.
   displayName: 'ChatGPT',
   cliDisplayName: 'Codex',
-  hasUsage: true,
   gui: {
     label: 'Desktop App launcher',
     description: 'Creates /Applications/ChatGPT (Name).app with an isolated user-data directory.',
@@ -152,17 +114,6 @@ const codex: AppSpec = {
   // ChatGPT is signed with a push-notification entitlement (`aps-environment`)
   // that belongs to OpenAI's team, so the wrapper has to drop it.
   dockIcon: { defaultOn: false, cost: "Notifications don't work for this profile." },
-  usage: {
-    noCredentials: 'Sign in to ChatGPT once with this profile to see usage.',
-    unauthorized: 'Token refresh needed — run `codex` in a terminal once, then retry.',
-    rateLimited: 'Rate limited by OpenAI. Try again in a few minutes.',
-    networkError: "Couldn't read ChatGPT usage — make sure the Codex CLI is installed and signed in.",
-    primaryLabel: '5-hour window',
-    primaryShortLabel: '5h',
-    secondaryLabel: 'Weekly',
-    secondaryShortLabel: 'W',
-    hasScopedWeekly: false,
-  },
   accentVar: '--color-chatgpt',
   guiBundleName: 'ChatGPT.app',
   cliBinary: 'codex',

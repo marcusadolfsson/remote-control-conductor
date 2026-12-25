@@ -202,8 +202,8 @@ fn start_window(profile: &str, request: &StartRcServerRequest) -> AppResult<Star
         )
     };
     // `claude remote-control` doesn't renew a sign-in whose access token has
-    // run out, as an interactive `claude` does: renew it the way the usage
-    // card does, and try once more.
+    // run out, as an interactive `claude` does: have an interactive one
+    // renew it, and try once more.
     let (window, pid) = match attempt() {
         Err(error) if needs_sign_in(&error.message()) => {
             renew_sign_in(profile);
@@ -257,7 +257,7 @@ fn needs_sign_in(message: &str) -> bool {
     .any(|sign| message.contains(sign))
 }
 
-/// Have Claude Code renew `profile`'s sign-in, as the usage card does.
+/// Have Claude Code renew `profile`'s sign-in, as Claude Code itself would.
 /// Best-effort: starting again says whether it worked.
 fn renew_sign_in(profile: &str) {
     let dir = match AppKind::from_default_id(profile) {
@@ -266,8 +266,8 @@ fn renew_sign_in(profile: &str) {
     };
     if let Ok(dir) = dir {
         tauri::async_runtime::block_on(async {
-            use crate::usage::refresh::CliRefresher;
-            crate::usage::refresh::ClaudeCliRefresher::new()
+            use crate::renew::refresh::CliRefresher;
+            crate::renew::refresh::ClaudeCliRefresher::new()
                 .try_refresh(&dir)
                 .await;
         });
@@ -281,7 +281,7 @@ fn signed_out(error: AppError) -> AppError {
         return error;
     }
     AppError::Validation(format!(
-        "This profile's Claude Code isn't signed in, or its sign-in has run out and couldn't be renewed. Sign it in again from its Usage card, then start the server.\n\n{message}"
+        "This profile's Claude Code isn't signed in, or its sign-in has run out and couldn't be renewed. Sign it in again (its ⋯ menu, Sign in to Claude Code…), then start the server.\n\n{message}"
     ))
 }
 
