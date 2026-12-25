@@ -8,7 +8,6 @@ import { PaneLayout } from '@/components/pane-layout'
 import { useDependencies } from '@/features/dependencies/api/use-dependencies'
 import { LocalRcServers } from '@/features/remote/components/local-rc-servers'
 import { ProfileRemoteControl } from '@/features/remote/components/profile-remote-control'
-import { SessionsPanel } from '@/features/sessions/components/sessions-panel'
 import { appSpecs, wrapperCommand } from '@/lib/app-registry'
 
 import { useProfileAccount } from '../api/use-profile-account'
@@ -20,7 +19,6 @@ import { ProfileDetailHeader, ProfileSwatch } from './profile-detail-header'
 import { ProfileDetailInfo } from './profile-detail-info'
 import { ProfileDetailOverflowMenu, ProfileDetailOverflowMenuFallback } from './profile-detail-overflow-menu'
 import { ProfileDetailSurfacesPanel } from './profile-detail-surfaces-panel'
-import { ProfileDetailUsageCard } from './profile-detail-usage-card'
 import { useGuiLaunch } from './use-gui-launch'
 
 type Props = {
@@ -45,7 +43,6 @@ export function ProfileDetail({ profile, shortcutsEnabled, onEdit, onDelete }: P
 
   return (
     <PaneLayout
-      aside={<SessionsPanel key={profile.id} profileId={profile.id} app={profile.app} />}
       header={
         <ProfileDetailHeader
           name={profile.name}
@@ -76,19 +73,9 @@ export function ProfileDetail({ profile, shortcutsEnabled, onEdit, onDelete }: P
         />
       }
     >
-      <ProfileDetailUsageCard
-        app={profile.app}
-        cliCommand={command}
-        cliEnabled={profile.surfaces.cli}
-        profileId={profile.id}
-      />
-
-      {/* Only the two row descriptions wait on per-profile data, so the
-          fallback is the same panel with its description slots empty: the
-          controls stay live and nothing moves when the paths land. Stacked,
-          the sessions card follows 14px below, as the cards above space
-          themselves; beside it, this ends the column. */}
-      <div className="mb-3.5 pane-wide:mb-6">
+      {/* Only the two row descriptions wait on per-profile data: the fallback
+          is the same panel with its description slots empty. */}
+      <div className="mb-6">
         <Suspense
           key={profile.id}
           fallback={

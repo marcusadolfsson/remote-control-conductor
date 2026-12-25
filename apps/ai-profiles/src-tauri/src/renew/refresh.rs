@@ -177,7 +177,7 @@ async fn spawn_claude(cli_config_dir: &Path) {
     // `Claude Code-credentials-<sha256(dir)[:8]>` form. The refreshed
     // token would land in the hashed entry while we keep reading from
     // bare, leaving the next quota fetch unauthorised again.
-    let set_config = !crate::usage::is_stock_default_cli_config_dir(cli_config_dir);
+    let set_config = !crate::renew::is_stock_default_cli_config_dir(cli_config_dir);
     let dir = cli_config_dir.to_path_buf();
     let cwd = refresh_cwd();
     // `portable-pty` is blocking; run the whole dance off the async runtime.
@@ -313,14 +313,14 @@ fn run_pty_refresh(binary: &Path, cli_config_dir: &Path, cwd: &Path, set_config:
 
     // A trivial prompt forces an API interaction → claude refreshes + persists
     // its token. `\r` is Enter inside a TTY.
-    let token_before = crate::usage::credentials::read_access_token(cli_config_dir).ok();
+    let token_before = crate::renew::credentials::read_access_token(cli_config_dir).ok();
     let _ = writer.write_all(b"hi\r");
     let _ = writer.flush();
 
     // Wait (bounded) for the persisted token to change.
     let rotate_deadline = Instant::now() + REFRESH_TIMEOUT;
     loop {
-        let current = crate::usage::credentials::read_access_token(cli_config_dir).ok();
+        let current = crate::renew::credentials::read_access_token(cli_config_dir).ok();
         if current != token_before || Instant::now() >= rotate_deadline {
             break;
         }
@@ -471,7 +471,7 @@ mod tests {
     // spawns the real binary and makes one trivial API call. Run with:
     //   AI_PROFILES_PTY_SMOKE="<cli-config dir>" cargo test \
     //     --manifest-path apps/ai-profiles/src-tauri/Cargo.toml \
-    //     usage::refresh::tests::pty_refresh_smoke -- --nocapture --ignored
+    //     renew::refresh::tests::pty_refresh_smoke -- --nocapture --ignored
     #[test]
     #[ignore = "spawns real claude; opt in via AI_PROFILES_PTY_SMOKE"]
     fn pty_refresh_smoke() {
@@ -482,10 +482,10 @@ mod tests {
         let dir = std::path::PathBuf::from(dir);
         let binary = find_claude_binary().expect("claude binary on PATH");
         let cwd = refresh_cwd();
-        let before = crate::usage::credentials::read_access_token(&dir).ok();
+        let before = crate::renew::credentials::read_access_token(&dir).ok();
         let started = Instant::now();
         run_pty_refresh(&binary, &dir, &cwd, true);
-        let after = crate::usage::credentials::read_access_token(&dir).ok();
+        let after = crate::renew::credentials::read_access_token(&dir).ok();
         eprintln!(
             "pty_refresh_smoke: elapsed={:?} rotated={}",
             started.elapsed(),

@@ -12,7 +12,7 @@ import App from './app'
 
 import './index.css'
 
-// Pause usage polling while the window is unfocused (see focus.ts).
+// Pause interval refetches while the window is unfocused (see focus.ts).
 void syncQueryFocusWithWindow()
 
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(

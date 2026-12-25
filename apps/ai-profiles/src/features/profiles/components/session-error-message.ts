@@ -1,7 +1,7 @@
 import { extractErrorMessage } from '@/lib/extract-error-message'
 
 /**
- * A backend error as a sentence for the Sessions panel and its dialogs.
+ * A backend error as a sentence for the Remote Control panels and their dialogs.
  *
  * `AppError` serializes its `Display` text, which leads with the kind
  * ("validation error: …"). The sessions backend writes its refusals as

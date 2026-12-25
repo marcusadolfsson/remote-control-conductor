@@ -1,4 +1,4 @@
-import type { RemoteAccount, RemoteHost, RemoteLaunch } from '@/lib/types'
+import type { RemoteAccount, RemoteHost } from '@/lib/types'
 import type { ProfileDialog } from './remote-profile-header'
 
 import { useState } from 'react'
@@ -11,11 +11,9 @@ import { Button } from '@/design'
 import { useRemoteAccounts, useRemoteHostInfo, useRemoteHosts, useRemoteSessions } from '../api/use-remote'
 import { DeleteRemoteAccountDialog } from './delete-remote-account-dialog'
 import { EditRemoteProfileDialog } from './edit-remote-profile-dialog'
-import { LaunchResultDialog } from './launch-result-dialog'
-import { NewRemoteSessionDialog } from './new-remote-session-dialog'
 import { RcServerDialog } from './rc-server-dialog'
 import { RemoteProfileHeader } from './remote-profile-header'
-import { RemoteSessions } from './remote-sessions'
+import { RemoteServers } from './remote-profile-servers'
 import { SignInDialog } from './sign-in-dialog'
 import { SignOutDialog } from './sign-out-dialog'
 import { SwitchAccountDialog } from './switch-account-dialog'
@@ -35,12 +33,6 @@ type DetailProps = {
   /** It was renamed: the sidebar selection follows it. */
   onRenamed?: (name: string) => void
 }
-
-/**
- * A launch to say more about, and the profile it runs under: a move's
- * resume runs under the profile it moved to, not this one.
- */
-type ShownLaunch = { launch: RemoteLaunch; account: string }
 
 type SignedOutNoticeProps = {
   /** The profile, once the host has listed it. */
@@ -64,13 +56,11 @@ type ProfileDialogsProps = {
   onClose: () => void
   /** It was renamed: to this. */
   onRenamed: (name: string) => void
-  /** A new session started, with more to say than that it did. */
-  onResult: (launch: RemoteLaunch) => void
 }
 
 /**
  * A profile on a remote host (a Claude account there): whose it is, how long
- * its sign-in lasts, and its sessions, with where each running one is in tmux.
+ * its sign-in lasts, and its Remote Control servers with the sessions each serves.
  */
 export function RemoteAccountDetail({ hostId, account, onRenamed }: Props) {
   const host = useRemoteHosts().find((candidate) => candidate.id === hostId)
@@ -90,7 +80,6 @@ function Detail({ host, accountName, onRenamed }: DetailProps) {
   const account = accounts.data?.find((candidate) => candidate.name === accountName)
   const offline = accounts.isError
   const [dialog, setDialog] = useState<ProfileDialog | null>(null)
-  const [result, setResult] = useState<ShownLaunch | null>(null)
 
   return (
     <PaneLayout
@@ -104,12 +93,11 @@ function Detail({ host, accountName, onRenamed }: DetailProps) {
           {host.label} has no profile called {accountName} any more.
         </p>
       ) : (
-        <RemoteSessions
+        <RemoteServers
           host={host}
           account={accountName}
           email={account?.account?.email ?? null}
           home={info.data?.home}
-          onResult={(launch, under) => setResult({ launch, account: under ?? accountName })}
         />
       )}
       <ProfileDialogs
@@ -119,16 +107,7 @@ function Detail({ host, accountName, onRenamed }: DetailProps) {
         dialog={dialog}
         onClose={() => setDialog(null)}
         onRenamed={(name) => onRenamed?.(name)}
-        onResult={(launch) => setResult({ launch, account: accountName })}
       />
-      {result ? (
-        <LaunchResultDialog
-          host={host}
-          account={result.account}
-          launch={result.launch}
-          onClose={() => setResult(null)}
-        />
-      ) : null}
     </PaneLayout>
   )
 }
@@ -144,7 +123,7 @@ function SignedOutNotice({ account, offline, onSignIn }: SignedOutNoticeProps) {
       <p className="text-body text-ink-soft">
         {resuming > 0
           ? `Switching account: ${resuming} ${resuming === 1 ? 'session resumes' : 'sessions resume'} here as soon as it's signed in again.`
-          : 'Signed out. Sessions started here will ask to sign in before they do anything.'}
+          : "Signed out. Its Remote Control servers can't connect until it's signed in."}
       </p>
       <Button variant="secondary" size="sm" leadingIcon={<LogIn className="h-3.5 w-3.5" />} onClick={onSignIn}>
         Sign in
@@ -154,10 +133,10 @@ function SignedOutNotice({ account, offline, onSignIn }: SignedOutNoticeProps) {
 }
 
 /**
- * What the header opens: a new session, signing in or out, switching the
- * account, editing the profile, and deleting it.
+ * What the header opens: starting a Remote Control server, signing in or
+ * out, switching the account, editing the profile, and deleting it.
  */
-function ProfileDialogs({ host, accountName, accounts, dialog, onClose, onRenamed, onResult }: ProfileDialogsProps) {
+function ProfileDialogs({ host, accountName, accounts, dialog, onClose, onRenamed }: ProfileDialogsProps) {
   const sessions = useRemoteSessions(host.id, accountName)
   const account = accounts.find((candidate) => candidate.name === accountName)
   const recentFolders = [
@@ -165,20 +144,6 @@ function ProfileDialogs({ host, accountName, accounts, dialog, onClose, onRename
   ]
   return (
     <>
-      <NewRemoteSessionDialog
-        open={dialog === 'start'}
-        host={host}
-        account={accountName}
-        recentFolders={recentFolders}
-        onClose={onClose}
-        onStarted={(launch) => {
-          // As with Resume: only when there's more to say than that it
-          // started, which the list shows.
-          if (launch.attention || launch.alreadyRunning) {
-            onResult(launch)
-          }
-        }}
-      />
       <RcServerDialog
         open={dialog === 'server'}
         host={host}

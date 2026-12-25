@@ -11,7 +11,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/design/ui/dropdown-menu'
-import { openInFinder } from '@/lib/commands'
+import { openCliLogin, openInFinder } from '@/lib/commands'
 
 import { useProfilePaths } from '../api/use-profile-paths'
 import { headerControlClasses } from './profile-detail-header'
@@ -43,8 +43,9 @@ type OfferedTarget = RevealTarget & { path: string }
 const triggerClasses = 'w-7 px-0 text-muted hover:not-disabled:text-ink'
 
 /**
- * Everything rare about a profile, behind one "…" trigger: the four
- * reveal-in-Finder destinations and Delete.
+ * Everything rare about a profile, behind one "…" trigger: signing its
+ * Claude Code in again (its Remote Control servers run as it), the four
+ * reveal-in-Finder destinations, and Delete.
  *
  * Each reveal row shows its real resolved path as secondary text — the path
  * is what stops "CLI config" and "CLI wrapper" being cryptic — and carries
@@ -62,6 +63,15 @@ const triggerClasses = 'w-7 px-0 text-muted hover:not-disabled:text-ink'
  */
 export function ProfileDetailOverflowMenu({ profileId, onError, onDelete, onRename }: Props) {
   const paths = useProfilePaths(profileId)
+
+  async function signIn(): Promise<void> {
+    try {
+      await openCliLogin(profileId)
+      onError(null)
+    } catch (caught) {
+      onError(caught instanceof Error ? caught.message : String(caught))
+    }
+  }
 
   async function reveal(path: string | null): Promise<void> {
     if (path === null) {
@@ -105,6 +115,10 @@ export function ProfileDetailOverflowMenu({ profileId, onError, onDelete, onRena
       {/* The generated content pins its width to the trigger, which here is a
           28px icon button — override it or the resolved paths wrap to shreds. */}
       <DropdownMenuContent align="end" className="w-72">
+        <DropdownMenuItem className="px-2 py-1.5 text-[12px]" onSelect={() => void signIn()}>
+          <span className="flex-1">Sign in to Claude Code…</span>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
         <DropdownMenuLabel className="px-2 pt-1.5 pb-1 font-mono text-eyebrow font-medium uppercase tracking-[0.1em] text-muted-strong">
           Reveal in Finder
         </DropdownMenuLabel>

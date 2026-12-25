@@ -14,7 +14,7 @@ import { openExternalUrl } from '@/lib/commands'
 import { useRemoteRcServers, useRestartAllRcServers, useRestartRcServer, useStopRcServer } from '../api/use-remote'
 import { restartAllServersLabel, restartAllServersTitle } from '../lib/server-labels'
 import { updateVersions } from '../lib/session-labels'
-import { folderName } from './new-remote-session-dialog'
+import { folderName } from './folder-pick'
 import { SessionWindowDialog } from './session-window-dialog'
 
 type RemoteRcServersProps = {

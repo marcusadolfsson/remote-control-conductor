@@ -5,7 +5,7 @@ use std::process::Command;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use crate::usage::QuotaError;
+use crate::renew::CredentialError;
 
 /// Hard cap on the credentials file size. The real file is tiny
 /// (a few hundred bytes). Anything larger is treated as suspect
@@ -43,8 +43,8 @@ struct ClaudeOauth {
 /// "sign in to Claude Code once with this profile" message rather than
 /// failing as `Unknown` from a missing `/usr/bin/security`.
 ///
-/// On any failure returns a categorised `QuotaError`. Never panics.
-pub fn read_access_token(cli_config_dir: &Path) -> Result<String, QuotaError> {
+/// On any failure returns a categorised `CredentialError`. Never panics.
+pub fn read_access_token(cli_config_dir: &Path) -> Result<String, CredentialError> {
     let file_path = cli_config_dir.join(".credentials.json");
     if file_path.exists() {
         return read_from_file(&file_path);
@@ -52,26 +52,26 @@ pub fn read_access_token(cli_config_dir: &Path) -> Result<String, QuotaError> {
     read_from_keychain(cli_config_dir)
 }
 
-fn read_from_file(path: &Path) -> Result<String, QuotaError> {
+fn read_from_file(path: &Path) -> Result<String, CredentialError> {
     let metadata = match std::fs::metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Err(QuotaError::NoCredentials);
+            return Err(CredentialError::NoCredentials);
         }
-        Err(_) => return Err(QuotaError::Unknown),
+        Err(_) => return Err(CredentialError::Unknown),
     };
     if metadata.len() > MAX_CREDENTIALS_BYTES {
-        return Err(QuotaError::Unknown);
+        return Err(CredentialError::Unknown);
     }
     let raw = match std::fs::read_to_string(path) {
         Ok(text) => text,
-        Err(_) => return Err(QuotaError::Unknown),
+        Err(_) => return Err(CredentialError::Unknown),
     };
     extract_token(&raw)
 }
 
 #[cfg(target_os = "macos")]
-fn read_from_keychain(cli_config_dir: &Path) -> Result<String, QuotaError> {
+fn read_from_keychain(cli_config_dir: &Path) -> Result<String, CredentialError> {
     let service = keychain_service_for(cli_config_dir);
     // Account name is the current macOS user. Fall back to the empty
     // string if USER isn't set — `security` will then return whatever
@@ -87,22 +87,22 @@ fn read_from_keychain(cli_config_dir: &Path) -> Result<String, QuotaError> {
 
     let output = match command.output() {
         Ok(output) => output,
-        Err(_) => return Err(QuotaError::Unknown),
+        Err(_) => return Err(CredentialError::Unknown),
     };
 
     if !output.status.success() {
         // Exit code 44 = errSecItemNotFound. Treat any non-zero as
         // "no credentials in keychain" — the user hasn't signed in
         // for this profile, or the entry is under a different account.
-        return Err(QuotaError::NoCredentials);
+        return Err(CredentialError::NoCredentials);
     }
     if output.stdout.len() > MAX_KEYCHAIN_BYTES {
-        return Err(QuotaError::Unknown);
+        return Err(CredentialError::Unknown);
     }
 
     let raw = match String::from_utf8(output.stdout) {
         Ok(text) => text,
-        Err(_) => return Err(QuotaError::Unknown),
+        Err(_) => return Err(CredentialError::Unknown),
     };
     extract_token(raw.trim())
 }
@@ -114,7 +114,7 @@ fn read_from_keychain(cli_config_dir: &Path) -> Result<String, QuotaError> {
 /// - Anything else (managed profile via wrapper, or any explicit
 ///   `CLAUDE_CONFIG_DIR`) → hashed `Claude Code-credentials-<sha256(dir)[:8]>`.
 fn keychain_service_for(cli_config_dir: &Path) -> String {
-    if crate::usage::is_stock_default_cli_config_dir(cli_config_dir) {
+    if crate::renew::is_stock_default_cli_config_dir(cli_config_dir) {
         "Claude Code-credentials".to_string()
     } else {
         keychain_service_name(cli_config_dir)
@@ -126,8 +126,8 @@ fn keychain_service_for(cli_config_dir: &Path) -> String {
 /// to Claude Code on this profile yet. Surfacing `NoCredentials` keeps
 /// the UI consistent across platforms.
 #[cfg(not(target_os = "macos"))]
-fn read_from_keychain(_cli_config_dir: &Path) -> Result<String, QuotaError> {
-    Err(QuotaError::NoCredentials)
+fn read_from_keychain(_cli_config_dir: &Path) -> Result<String, CredentialError> {
+    Err(CredentialError::NoCredentials)
 }
 
 /// Pure: compute the macOS Keychain service name Claude Code uses for
@@ -144,37 +144,13 @@ fn keychain_service_name(cli_config_dir: &Path) -> String {
     format!("Claude Code-credentials-{hex}")
 }
 
-/// True when `<codex_home>/auth.json` exists and carries a non-empty access
-/// token — i.e. the user has signed in to Codex for this profile.
-pub fn codex_is_signed_in(codex_home: &Path) -> bool {
-    let path = codex_home.join("auth.json");
-    let Ok(metadata) = std::fs::metadata(&path) else {
-        return false;
-    };
-    if metadata.len() > MAX_CREDENTIALS_BYTES {
-        return false;
-    }
-    let Ok(raw) = std::fs::read_to_string(&path) else {
-        return false;
-    };
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        return false;
-    };
-    value
-        .get("tokens")
-        .and_then(|tokens| tokens.get("access_token"))
-        .and_then(|token| token.as_str())
-        .map(|token| !token.trim().is_empty())
-        .unwrap_or(false)
-}
-
 /// Pure: parse the credentials JSON blob (same shape on disk and in
 /// keychain) and extract the access token. Empty / missing token →
 /// `NoCredentials`. Malformed JSON → `Unknown`.
-fn extract_token(raw: &str) -> Result<String, QuotaError> {
+fn extract_token(raw: &str) -> Result<String, CredentialError> {
     let parsed: CredentialsFile = match serde_json::from_str(raw) {
         Ok(value) => value,
-        Err(_) => return Err(QuotaError::Unknown),
+        Err(_) => return Err(CredentialError::Unknown),
     };
     // Trim whitespace from the stored token before returning it. A
     // trailing newline or stray space would otherwise be sent as part
@@ -183,12 +159,12 @@ fn extract_token(raw: &str) -> Result<String, QuotaError> {
         Some(token) => {
             let trimmed = token.trim();
             if trimmed.is_empty() {
-                Err(QuotaError::NoCredentials)
+                Err(CredentialError::NoCredentials)
             } else {
                 Ok(trimmed.to_string())
             }
         }
-        None => Err(QuotaError::NoCredentials),
+        None => Err(CredentialError::NoCredentials),
     }
 }
 
@@ -223,7 +199,7 @@ mod tests {
         write_creds(dir.path(), "not json");
         assert!(matches!(
             read_access_token(dir.path()).unwrap_err(),
-            QuotaError::Unknown,
+            CredentialError::Unknown,
         ));
     }
 
@@ -233,7 +209,7 @@ mod tests {
         write_creds(dir.path(), r#"{"claudeAiOauth":{}}"#);
         assert!(matches!(
             read_access_token(dir.path()).unwrap_err(),
-            QuotaError::NoCredentials,
+            CredentialError::NoCredentials,
         ));
     }
 
@@ -243,7 +219,7 @@ mod tests {
         write_creds(dir.path(), r#"{"claudeAiOauth":{"accessToken":"   "}}"#);
         assert!(matches!(
             read_access_token(dir.path()).unwrap_err(),
-            QuotaError::NoCredentials,
+            CredentialError::NoCredentials,
         ));
     }
 
@@ -264,7 +240,7 @@ mod tests {
         write_creds(dir.path(), &huge);
         assert!(matches!(
             read_access_token(dir.path()).unwrap_err(),
-            QuotaError::Unknown,
+            CredentialError::Unknown,
         ));
     }
 
@@ -309,7 +285,7 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let outcome = read_access_token(dir.path()).unwrap_err();
         assert!(
-            matches!(outcome, QuotaError::NoCredentials),
+            matches!(outcome, CredentialError::NoCredentials),
             "expected NoCredentials, got {outcome:?}",
         );
     }
@@ -320,18 +296,6 @@ mod tests {
     fn extract_token_parses_keychain_style_blob() {
         let blob = r#"{"claudeAiOauth":{"accessToken":"sk-ant-from-keychain","refreshToken":"sk-ant-refresh","email":"x@y.z","expiresAt":1234567890000}}"#;
         assert_eq!(extract_token(blob).unwrap(), "sk-ant-from-keychain");
-    }
-
-    #[test]
-    fn codex_is_signed_in_detects_auth_json() {
-        let dir = TempDir::new().unwrap();
-        assert!(!codex_is_signed_in(dir.path()));
-        fs::write(
-            dir.path().join("auth.json"),
-            r#"{"tokens":{"access_token":"x"}}"#,
-        )
-        .unwrap();
-        assert!(codex_is_signed_in(dir.path()));
     }
 
     #[test]

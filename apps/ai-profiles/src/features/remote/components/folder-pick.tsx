@@ -1,25 +1,14 @@
-import type { DirListing, RemoteHost, RemoteLaunch } from '@/lib/types'
+import type { DirListing } from '@/lib/types'
 
 import { useEffect, useState } from 'react'
 
 import { ChevronLeft, Folder } from 'lucide-react'
 
-import { Button, Dialog, Kbd } from '@/design'
-import { Input } from '@/design/ui/input'
+import { Button, Kbd } from '@/design'
 import { sessionErrorMessage } from '@/features/profiles/components/session-error-message'
 import { shortenHomePath } from '@/features/profiles/components/shorten-home-path'
 
-import { useNewRemoteSession, useRemoteDirs } from '../api/use-remote'
-
-type Props = {
-  open: boolean
-  host: RemoteHost
-  account: string
-  /** Folders the account's sessions worked in, most recent first. */
-  recentFolders: Array<string>
-  onClose: () => void
-  onStarted: (launch: RemoteLaunch) => void
-}
+import { useRemoteDirs } from '../api/use-remote'
 
 /** The last part of a path: `david` for `/home/marcus/david`. */
 export function folderName(path: string): string {
@@ -27,66 +16,6 @@ export function folderName(path: string): string {
 }
 
 export const labelClasses = 'mb-1.5 block font-mono text-[11.5px] font-medium uppercase tracking-[0.08em] text-muted'
-
-/**
- * Starting a Claude session on a remote host: pick a folder there, maybe
- * name the session (its Remote Control name), and it opens in the host's
- * tmux with Remote Control on.
- */
-export function NewRemoteSessionDialog({ open, host, account, recentFolders, onClose, onStarted }: Props) {
-  const pick = useFolderPick(host.id, open, null)
-  const start = useNewRemoteSession(host.id, account)
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset each time the dialog opens
-  useEffect(() => {
-    if (open) {
-      start.reset()
-    }
-  }, [open])
-
-  const folder = pick.folder
-  const ready = folder !== null && !start.isPending
-
-  async function handleStart() {
-    if (!ready || folder === null) {
-      return
-    }
-    try {
-      const launch = await start.mutateAsync({
-        cwd: folder,
-        name: pick.name.trim() || undefined,
-        trustFolder: pick.trust,
-      })
-      onStarted(launch)
-      onClose()
-    } catch {
-      // Shown below.
-    }
-  }
-
-  return (
-    <Dialog
-      open={open}
-      title="New session"
-      description={`${account} on ${host.label}. It opens in tmux with Remote Control on.`}
-      onClose={onClose}
-      onSubmit={handleStart}
-      closeOnOutsideClick={false}
-      foot={<StartFoot ready={ready} starting={start.isPending} onCancel={onClose} onStart={handleStart} />}
-    >
-      <div className="space-y-4">
-        <PickedFolder pick={pick} recentFolders={recentFolders} />
-        <SessionNameField name={pick.name} onNameChange={pick.typeName} />
-        <TrustFolderField trust={pick.trust} onTrustChange={pick.setTrust} />
-        {start.isError ? (
-          <p role="alert" className="whitespace-pre-line text-meta text-red">
-            {sessionErrorMessage(start.error, 'The session could not be started.')}
-          </p>
-        ) : null}
-      </div>
-    </Dialog>
-  )
-}
 
 type StartFootProps = {
   /**
@@ -98,11 +27,11 @@ type StartFootProps = {
    */
   starting: boolean
   /**
-   * Closes without starting.
+   * Closes without starting anything.
    */
   onCancel: () => void
   /**
-   * Starts the session.
+   * Starts it.
    */
   onStart: () => void
 }
@@ -264,32 +193,6 @@ function RecentFolders({ recentFolders, home, onPath }: RecentFoldersProps) {
           {shortenHomePath(recent, home)}
         </button>
       ))}
-    </div>
-  )
-}
-
-/**
- * The session's name, which Remote Control, the tmux window and the list
- * show.
- */
-function SessionNameField({ name, onNameChange }: { name: string; onNameChange: (name: string) => void }) {
-  return (
-    <div>
-      <label htmlFor="remote-session-name" className={labelClasses}>
-        Name <span className="normal-case tracking-normal text-muted">(optional)</span>
-      </label>
-      <Input
-        id="remote-session-name"
-        value={name}
-        maxLength={100}
-        onChange={(event) => onNameChange(event.target.value)}
-        placeholder="Named by Remote Control"
-        autoComplete="off"
-        spellCheck={false}
-      />
-      <p className="mt-1 text-meta text-muted">
-        What Remote Control, the tmux window and this list call it. The folder's name unless you change it.
-      </p>
     </div>
   )
 }

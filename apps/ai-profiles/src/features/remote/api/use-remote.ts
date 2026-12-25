@@ -1,12 +1,4 @@
-import type {
-  NewRemoteSession,
-  RcServer,
-  RemoteAccount,
-  RemoteHost,
-  RemoteSession,
-  RemoteTransferRequest,
-  StartRcServer,
-} from '@/lib/types'
+import type { RcServer, RemoteAccount, RemoteHost, RemoteSession, StartRcServer } from '@/lib/types'
 
 import { useEffect, useRef } from 'react'
 
@@ -14,10 +6,7 @@ import { useMutation, useQueries, useQuery, useQueryClient, useSuspenseQuery } f
 
 import { presetColors } from '@/lib/colors'
 import {
-  remoteArchivedSessions,
-  remoteArchiveSession,
   remoteDeleteAccount,
-  remoteDeleteArchive,
   remoteHostInfo,
   remoteListAccounts,
   remoteListDirs,
@@ -28,24 +17,13 @@ import {
   remoteLoginStart,
   remoteLoginSubmit,
   remoteLogout,
-  remoteMergeMemory,
-  remoteNewSession,
   remotePairHost,
   remoteRemoveHost,
   remoteRenameAccount,
   remoteRenameHost,
-  remoteRenameSession,
-  remoteRestartSession,
-  remoteRestoreSession,
-  remoteResumeSession,
-  remoteSetHostSettings,
   remoteSetProfileColor,
   remoteStartRcServer,
   remoteStopRcServer,
-  remoteStopSession,
-  remoteTransferPlan,
-  remoteTransferProgress,
-  remoteTransferSession,
 } from '@/lib/commands'
 import { queryKeys } from '@/lib/query/keys'
 
@@ -191,15 +169,6 @@ export function usePairHost() {
   })
 }
 
-/** Change a host's own settings, then read its info again to show them. */
-export function useSetHostSettings(hostId: string) {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: (remoteControlSuffix: string | null) => remoteSetHostSettings({ hostId, remoteControlSuffix }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.remote.info(hostId) }),
-  })
-}
-
 export function useRenameHost() {
   const queryClient = useQueryClient()
   return useMutation({
@@ -228,137 +197,6 @@ export function useRemoteDirs(hostId: string, path: string | null, enabled: bool
     retry: 0,
     staleTime: 10_000,
   })
-}
-
-/**
- * Starting, resuming, restarting and stopping change what's running, so each
- * refreshes the account's sessions and the host's accounts (their running
- * counts) when done.
- */
-function useLaunchMutation<Input, Output = Awaited<ReturnType<typeof remoteNewSession>>>(
-  hostId: string,
-  account: string,
-  launch: (input: Input) => Promise<Output>,
-) {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: launch,
-    onSettled: async () => {
-      await queryClient.invalidateQueries({ queryKey: queryKeys.remote.sessions(hostId, account) })
-      await queryClient.invalidateQueries({ queryKey: queryKeys.remote.accounts(hostId) })
-    },
-  })
-}
-
-export function useNewRemoteSession(hostId: string, account: string) {
-  return useLaunchMutation(hostId, account, (request: NewRemoteSession) =>
-    remoteNewSession({ hostId, account, request }),
-  )
-}
-
-export function useResumeRemoteSession(hostId: string, account: string) {
-  return useLaunchMutation(hostId, account, (sessionId: string) =>
-    remoteResumeSession({ hostId, account, sessionId, trustFolder: true }),
-  )
-}
-
-/**
- * What moving a session to account `to` would do. Re-read when the window
- * regains focus: what's running on the host changes outside the app.
- */
-export function useRemoteTransferPlan(hostId: string, account: string, sessionId: string, to: string | null) {
-  return useQuery({
-    queryKey: queryKeys.remote.transferPlan(hostId, account, sessionId, to ?? ''),
-    queryFn: () => remoteTransferPlan({ hostId, account, sessionId, to: to ?? '' }),
-    enabled: to !== null,
-    refetchOnWindowFocus: 'always',
-    retry: 0,
-    gcTime: 0,
-  })
-}
-
-/** A move changes both accounts' sessions, and their running counts. */
-export function useRemoteTransfer(hostId: string, account: string) {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: ({ sessionId, request }: { sessionId: string; request: RemoteTransferRequest }) =>
-      remoteTransferSession({ hostId, account, sessionId, request }),
-    onSettled: async (_report, _error, { request }) => {
-      for (const name of [account, request.to]) {
-        await queryClient.invalidateQueries({ queryKey: queryKeys.remote.sessions(hostId, name) })
-        await queryClient.invalidateQueries({ queryKey: queryKeys.remote.archived(hostId, name) })
-      }
-      await queryClient.invalidateQueries({ queryKey: queryKeys.remote.accounts(hostId) })
-    },
-  })
-}
-
-/** How far the move started as `progressId` has got, while it runs. */
-export function useRemoteMoveProgress(hostId: string, progressId: string | null) {
-  return useQuery({
-    queryKey: queryKeys.remote.move(hostId, progressId),
-    queryFn: () => remoteTransferProgress({ hostId, progressId: progressId ?? '' }),
-    enabled: progressId !== null,
-    refetchInterval: 500,
-    retry: false,
-    gcTime: 0,
-  })
-}
-
-export function useRemoteMergeMemory(hostId: string, account: string) {
-  return useMutation({
-    mutationFn: (input: { sessionId: string; to: string; path: string }) =>
-      remoteMergeMemory({ hostId, account, ...input }),
-  })
-}
-
-export function useRemoteArchivedSessions(hostId: string, account: string) {
-  return useQuery({
-    queryKey: queryKeys.remote.archived(hostId, account),
-    queryFn: () => remoteArchivedSessions({ hostId, account }),
-    retry: 0,
-  })
-}
-
-/** Archiving and restoring move a session between the two lists. */
-function useArchiveMutation<Input, Output>(hostId: string, account: string, run: (input: Input) => Promise<Output>) {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: run,
-    onSettled: async () => {
-      await queryClient.invalidateQueries({ queryKey: queryKeys.remote.sessions(hostId, account) })
-      await queryClient.invalidateQueries({ queryKey: queryKeys.remote.archived(hostId, account) })
-      await queryClient.invalidateQueries({ queryKey: queryKeys.remote.accounts(hostId) })
-    },
-  })
-}
-
-export function useArchiveRemoteSession(hostId: string, account: string) {
-  return useArchiveMutation(hostId, account, (sessionId: string) =>
-    remoteArchiveSession({ hostId, account, sessionId }),
-  )
-}
-
-export function useRestoreRemoteSession(hostId: string, account: string) {
-  return useArchiveMutation(hostId, account, (input: { sessionId: string; archive: string }) =>
-    remoteRestoreSession({ hostId, account, ...input }),
-  )
-}
-
-export function useDeleteRemoteArchive(hostId: string, account: string) {
-  return useArchiveMutation(hostId, account, (input: { sessionId: string; archive: string }) =>
-    remoteDeleteArchive({ hostId, account, ...input }),
-  )
-}
-
-export function useRestartRemoteSession(hostId: string, account: string) {
-  return useLaunchMutation(hostId, account, (sessionId: string) =>
-    remoteRestartSession({ hostId, account, sessionId, trustFolder: true }),
-  )
-}
-
-export function useStopRemoteSession(hostId: string, account: string) {
-  return useLaunchMutation(hostId, account, (sessionId: string) => remoteStopSession({ hostId, account, sessionId }))
 }
 
 /** Deleting a profile changes the host's account list. */
@@ -544,18 +382,6 @@ export function useRenameRemoteProfile(hostId: string) {
     onSettled: async () => {
       await queryClient.invalidateQueries({ queryKey: queryKeys.remote.accounts(hostId) })
       await queryClient.invalidateQueries({ queryKey: queryKeys.remote.hosts })
-    },
-  })
-}
-
-/** A session's new name shows in its account's list. */
-export function useRenameRemoteSession(hostId: string, account: string) {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: ({ sessionId, name }: { sessionId: string; name: string }) =>
-      remoteRenameSession({ hostId, account, sessionId, name }),
-    onSettled: async () => {
-      await queryClient.invalidateQueries({ queryKey: queryKeys.remote.sessions(hostId, account) })
     },
   })
 }

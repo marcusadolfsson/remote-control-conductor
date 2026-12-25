@@ -37,8 +37,8 @@ pub struct GuiBundleCandidate {
     pub macos_exec: &'static str,
 }
 
-/// Static description of one managed app. All fields are `&'static str` (plus
-/// `has_usage`) so a spec lives in a `const` and is referenced without alloc.
+/// Static description of one managed app. All fields are `&'static`, so a
+/// spec lives in a `const` and is referenced without alloc.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AppSpec {
     /// Human-facing product name for the GUI/profile-kind identity — shown in
@@ -82,8 +82,6 @@ pub struct AppSpec {
     pub cli_config_env: &'static str,
     /// Stock CLI config directory name under `$HOME`, e.g. `".claude"`.
     pub cli_stock_config_dir_name: &'static str,
-    /// Whether this app exposes account usage/quota stats.
-    pub has_usage: bool,
     /// Config-dir entries a profile *inherits* from the stock install
     /// (`~/.claude`, `~/.codex`) instead of isolating, by way of a symlink
     /// created in the profile's `cli-config` dir.
@@ -119,7 +117,6 @@ pub const CLAUDE: AppSpec = AppSpec {
     cli_wrapper_prefix: "claude",
     cli_config_env: "CLAUDE_CONFIG_DIR",
     cli_stock_config_dir_name: ".claude",
-    has_usage: true,
     shared_surfaces: &[
         "CLAUDE.md",
         "agents",
@@ -158,7 +155,6 @@ pub const CODEX: AppSpec = AppSpec {
     cli_wrapper_prefix: "codex",
     cli_config_env: "CODEX_HOME",
     cli_stock_config_dir_name: ".codex",
-    has_usage: true,
     shared_surfaces: &["AGENTS.md", "rules", "skills"],
 };
 
@@ -237,7 +233,6 @@ mod tests {
         assert_eq!(codex.cli_binary, "codex");
         assert_eq!(codex.cli_config_env, "CODEX_HOME");
         assert_eq!(codex.cli_stock_config_dir_name, ".codex");
-        assert!(codex.has_usage);
     }
 
     #[test]

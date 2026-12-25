@@ -8,7 +8,7 @@ import { sessionRowClasses } from '@/features/profiles/components/session-row-ba
 import { shortenHomePath } from '@/features/profiles/components/shorten-home-path'
 
 import { byServer } from '../lib/connected'
-import { folderName } from './new-remote-session-dialog'
+import { folderName } from './folder-pick'
 
 type ConnectedSessionsProps = {
   /** The connected sessions to list. */

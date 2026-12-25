@@ -4,7 +4,6 @@ mod accounts;
 mod app_kind;
 mod app_state;
 pub mod cli;
-mod codex_rpc;
 mod commands;
 mod deps;
 mod error;
@@ -19,12 +18,11 @@ mod path_setup;
 mod paths;
 mod profiles;
 mod remote;
-mod sessions;
+mod renew;
 mod shared_config;
 mod slug;
 #[cfg(test)]
 mod test_support;
-mod usage;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::Emitter;
@@ -153,13 +151,9 @@ pub fn run() {
             commands::remote_rename_host,
             commands::remote_remove_host,
             commands::remote_host_info,
-            commands::remote_set_host_settings,
             commands::remote_list_accounts,
             commands::remote_list_sessions,
             commands::remote_list_dirs,
-            commands::remote_new_session,
-            commands::remote_resume_session,
-            commands::remote_stop_session,
             commands::remote_list_rc_servers,
             commands::local_list_rc_servers,
             commands::local_start_rc_server,
@@ -174,20 +168,10 @@ pub fn run() {
             commands::sharing_forget,
             commands::remote_start_rc_server,
             commands::remote_stop_rc_server,
-            commands::remote_restart_session,
             commands::remote_set_profile_color,
             commands::remote_logout,
             commands::remote_rename_account,
             commands::remote_open_in_claude,
-            commands::remote_rename_session,
-            commands::remote_transfer_plan,
-            commands::remote_transfer_session,
-            commands::remote_merge_memory,
-            commands::remote_transfer_progress,
-            commands::remote_archive_session,
-            commands::remote_archived_sessions,
-            commands::remote_restore_session,
-            commands::remote_delete_archive,
             commands::remote_open_in_terminal,
             commands::mcp_server_command,
             commands::mcp_install,
@@ -209,17 +193,8 @@ pub fn run() {
             commands::load_app_state,
             commands::update_app_state,
             commands::get_app_metadata,
-            commands::get_profile_usage,
             commands::open_external_url,
             commands::open_cli_login,
-            commands::list_sessions,
-            commands::check_session_action,
-            commands::archive_session,
-            commands::restore_session,
-            commands::plan_session_move,
-            commands::move_session,
-            commands::check_session_repair,
-            commands::repair_sessions,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

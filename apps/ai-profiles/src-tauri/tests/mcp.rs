@@ -115,38 +115,32 @@ fn it_introduces_itself_and_lists_its_tools() {
     };
     for name in [
         "list_profiles",
-        "get_usage",
-        "list_sessions",
         "host_info",
         "list_folders",
-        "new_session",
-        "resume_session",
-        "restart_session",
-        "restart_outdated",
-        "stop_session",
-        "rename_session",
+        "list_rc_servers",
+        "start_rc_server",
+        "stop_rc_server",
         "read_window",
         "send_to_window",
         "open_in_claude",
         "open_profile",
-        "plan_move",
-        "move_session",
         "switch_account",
         "finish_sign_in",
-        "archive_session",
-        "restore_session",
-        "delete_archive",
     ] {
         named(name);
     }
-    assert_eq!(named("list_sessions")["annotations"]["readOnlyHint"], true);
+    assert_eq!(tools.len(), 12, "only the Remote Control tools: {tools:?}");
     assert_eq!(
-        named("delete_archive")["annotations"]["destructiveHint"],
+        named("list_rc_servers")["annotations"]["readOnlyHint"],
         true
     );
     assert_eq!(
-        named("move_session")["inputSchema"]["required"],
-        json!(["profile", "session", "to"])
+        named("stop_rc_server")["annotations"]["destructiveHint"],
+        true
+    );
+    assert_eq!(
+        named("stop_rc_server")["inputSchema"]["required"],
+        json!(["profile", "server"])
     );
 }
 
@@ -173,7 +167,7 @@ fn it_answers_a_call_and_explains_a_bad_name() {
         "jsonrpc": "2.0",
         "id": 4,
         "method": "tools/call",
-        "params": { "name": "list_sessions", "arguments": { "profile": "nas/marcus1" } },
+        "params": { "name": "list_rc_servers", "arguments": { "profile": "nas/marcus1" } },
     }));
     let refused = server.reply(4);
     assert_eq!(refused["result"]["isError"], true, "{refused}");

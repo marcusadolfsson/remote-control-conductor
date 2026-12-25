@@ -17,7 +17,6 @@ function makeAppState(overrides: Partial<AppState> = {}): AppState {
     selectedEntryId: null,
     dockIconAcknowledgedAt: null,
     defaultProfileNames: {},
-    dismissedRepairSessions: {},
     ...overrides,
   }
 }
@@ -163,17 +162,5 @@ describe('computeOptimisticAppState', () => {
     expect(renamed.defaultProfileNames).toEqual({ claude: 'Work' })
     const restored = computeOptimisticAppState(renamed, { defaultProfileName: { app: 'claude', name: '  ' } })
     expect(restored.defaultProfileNames).toEqual({})
-  })
-
-  it('sets dismissed repair sessions and forgets the dismissal for an empty list', () => {
-    const previous = makeAppState({ dismissedRepairSessions: {} })
-    const dismissed = computeOptimisticAppState(previous, {
-      dismissedRepair: { profileId: 'p1', sessionIds: ['s1', 's2'] },
-    })
-    expect(dismissed.dismissedRepairSessions).toEqual({ p1: ['s1', 's2'] })
-    const forgotten = computeOptimisticAppState(dismissed, {
-      dismissedRepair: { profileId: 'p1', sessionIds: [] },
-    })
-    expect(forgotten.dismissedRepairSessions).toEqual({})
   })
 })

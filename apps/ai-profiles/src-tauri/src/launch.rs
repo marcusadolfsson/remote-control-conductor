@@ -51,18 +51,6 @@ pub fn find_running_pid(ps_output: &str, data_dir: &str, gui_macos_exec: &str) -
     )
 }
 
-/// Every PID [`find_running_pid`] would pick from, in `ps` order: an app
-/// doesn't keep to one instance per data dir.
-pub fn find_running_pids(ps_output: &str, data_dir: &str, gui_macos_exec: &str) -> Vec<i32> {
-    pids_ending_with(
-        ps_output,
-        &[
-            stock_suffix(data_dir, gui_macos_exec),
-            wrapper_suffix(data_dir, gui_macos_exec),
-        ],
-    )
-}
-
 /// As [`find_running_pid`], but only for a profile running from its wrapper.
 pub fn find_running_wrapper_pid(
     ps_output: &str,

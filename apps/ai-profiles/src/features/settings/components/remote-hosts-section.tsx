@@ -13,7 +13,6 @@ import { PairHostDialog } from '@/features/remote/components/pair-host-dialog'
 import { copyToClipboard } from '@/lib/commands'
 
 import { hostStatus } from '../lib/host-status'
-import { RemoteControlSuffixField } from './remote-control-suffix-field'
 
 const headingClasses = 'font-mono text-[10px] font-medium uppercase tracking-[0.1em] text-muted-strong'
 
@@ -45,8 +44,8 @@ export function RemoteHostsSection() {
         {hosts.length === 0 ? (
           <p className="px-4 py-3 text-[13px] text-muted">
             None yet. Install remote-control-conductor-server on a Linux machine where Claude Code runs, then pair it
-            here to see its accounts and sessions. For another Mac, turn on Share this Mac in its Settings and pair with
-            the code it makes.
+            here to run Remote Control servers on it. For another Mac, turn on Share this Mac in its Settings and pair
+            with the code it makes.
           </p>
         ) : (
           hosts.map((host) => (
@@ -89,8 +88,8 @@ function SetupGuide({ initiallyOpen, onPair }: { initiallyOpen: boolean; onPair:
         <ol className="mt-2 space-y-3 rounded-xl border border-border-soft px-4 py-3 text-[12.5px] leading-[1.5] text-ink-soft">
           <GuideStep number={1} title="On the Linux machine, install tmux 3.0 or newer, and Claude Code">
             <p className="text-muted">
-              Every session runs in a tmux window, so it keeps going when nothing is attached. Sign-ins can happen
-              later, from here.
+              Every Remote Control server runs in a tmux window, so it keeps going when nothing is attached. Sign-ins
+              can happen later, from here.
             </p>
             <CopyLine text="sudo apt install tmux" />
             <CopyLine text="curl -fsSL https://claude.ai/install.sh | bash" />
@@ -180,9 +179,6 @@ function HostRow({ host, onRename, onRemove }: { host: RemoteHost; onRename: () 
         </div>
         <div className="truncate font-mono text-[11px] text-muted" title={status}>
           {status}
-        </div>
-        <div className="mt-2">
-          <RemoteControlSuffixField host={host} info={info.data} />
         </div>
       </div>
       <div className="flex items-center gap-1">

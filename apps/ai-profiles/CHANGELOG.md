@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.9.0](https://github.com/marcusadolfsson/remote-control-conductor/releases/tag/conductor-v0.9.0) (2026-12-26)
+
+### Removed
+
+* **remote:** sessions on a host: New session, resume, restart, Restart all, stop, rename, move to another profile, archive and restore, and the session name suffix in Settings → Remote hosts. Remote Control servers start the sessions now, from the Claude apps on your devices
+* **local:** this Mac's session browser, the usage card and ChatGPT
+* **mcp:** the session tools (start, resume, restart, stop, rename and move a session)
+
+### Added
+
+* **mcp:** list_rc_servers lists every Remote Control server, on your hosts and this Mac, with the sessions it serves; start_rc_server and stop_rc_server start and stop one
+* **local:** Sign in to Claude Code… in a profile's ⋯ menu, which the usage card used to offer
+
+### Changed
+
+* **remote:** a profile's page shows its Remote Control servers and the sessions each one serves, with Start server… as its main button
+
 ## [0.8.1](https://github.com/marcusadolfsson/remote-control-conductor/releases/tag/conductor-v0.8.1) (2026-10-21)
 
 ### Fixed
