@@ -5,8 +5,8 @@
 <h1 align="center">Remote Control Conductor</h1>
 
 <p align="center">
-  <b>Keep Claude Code running on your servers, and work with it from anywhere.</b><br>
-  A Mac app and a small Linux server for Claude Code CLI sessions with Remote Control,<br>
+  <b>Keep Claude Code Remote Control running on your servers, and work from anywhere.</b><br>
+  A Mac app and a small Linux server for Claude Code Remote Control servers,<br>
   across your projects and your personal, work and client accounts.
 </p>
 
@@ -19,22 +19,23 @@
 </p>
 
 <p align="center">
-  <img alt="A profile on a Linux server, FOAWA on xjopa1, with two running sessions waiting on an update" src="docs/screenshots/remote-profile.png" width="860">
+  <img alt="A profile on a Linux server, FOAWA on xjopa1" src="docs/screenshots/remote-profile.png" width="860">
 </p>
 
 ## Why
 
 I run Claude Code on a few Linux machines: a VM in the cloud, a box at the office, a container on my
-NAS. With Remote Control I can pick those sessions up from the Claude app on my phone or my Mac, which is
-wonderful. But someone still has to start them, keep them alive, restart them when Claude Code updates,
-and keep track of which account each one runs under. That someone was me, in a lot of ssh sessions.
+NAS. With Remote Control I can start and pick up sessions there from the Claude app on my phone or my
+Mac, which is wonderful. But each machine needs `claude remote-control` running in the right folders,
+under the right account, restarted when Claude Code updates. That someone was me, in a lot of ssh
+sessions.
 
 Remote Control Conductor does that part. A small server runs on each Linux machine, and the Mac app talks
-to all of them, so every session on every server is in one sidebar. You start, stop and restart them from
-there, and work in them wherever you like, through Claude's own apps.
+to all of them, so every Remote Control server on every machine is in one sidebar. You start, stop and
+restart them from there, and start and work in sessions wherever you like, through Claude's own apps.
 
-It's for Claude Code CLI on servers. Remote Control between Claude Desktop installs already works well on
-its own.
+It's for Claude Code CLI on servers, and on your Mac. Remote Control between Claude Desktop installs
+already works well on its own.
 
 ## How it's organised
 
@@ -42,85 +43,52 @@ It's built for working on several projects with different Claude accounts: a per
 account, an account for a particular client or project.
 
 On your Mac, each of your Claude accounts gets a **desktop profile**, its own Claude app. That's where a
-server session on that account opens when you click *Open in Claude*. Claude on iOS natively supports multiple 
+session on that account opens when you click *Open in Claude*. Claude on iOS natively supports multiple
 accounts.
 
 On a server, each **profile** gets its own Claude Code folder, with its own sessions, memory
-and sign-in. Mine are called things like `brain`, `foawa` and `home-assistant`. Several profiles can share one account.
+and sign-in. Mine are called things like `brain`, `foawa` and `home-assistant`. Several profiles can share
+one account. A profile runs **Remote Control servers**, one per folder, and the Claude apps on your devices
+start sessions in those folders.
 
 To move a profile to a different Claude account, say from personal to work, you don't move anything. You
-**switch the profiles's account**: its sessions stop, it signs in as the other account, and the same
-sessions come back in the same conversations, with Remote Control on. Your other profiles don't notice.
-Signing out and in is something Claude Code supports, so this doesn't depend on how it happens to store
-its files.
+**switch the profile's account**: it signs out and signs in as the other account, with its folders and
+sessions where they are. Your other profiles don't notice.
 
 ## What it's like to use
 
-**Starting a session.** Pick a profile, click *New session*, choose a folder on the server, and it starts
-in its own tmux window with Remote Control already on. It shows up in the Claude app on your phone a few
-seconds later. If the server reboots, the sessions that were running come back by themselves.
+**Starting a server.** Pick a profile, click *Start server…*, choose a folder, and `claude remote-control`
+starts there in its own tmux window. The folder shows up in the Claude app on your phone a few seconds
+later, ready for new sessions. If the machine reboots, the servers that were running come back by
+themselves. Each server lists the sessions it's serving, and one click opens a session in the Claude app
+for that account on your Mac.
 
-<table>
-  <tr>
-    <td width="50%"><img alt="Starting a new session on a server" src="docs/screenshots/remote-new-session.png"><br><sub>A new session: a folder on the server, and a name if you like.</sub></td>
-    <td width="50%"><img alt="A session's tmux window inside the app" src="docs/screenshots/remote-session-window.png"><br><sub>A session that didn't start cleanly: its tmux window, live in the app.</sub></td>
-  </tr>
-</table>
-
-**Picking it up anywhere.** The *Remote Control* entry in the sidebar lists every session that's
-connected right now, on all your servers, grouped by account. One click opens a session in the Claude
-app for that account on your Mac, and it's already on your phone. Each desktop profile shows the
-sessions on its own account too.
-
-<table>
-  <tr>
-    <td width="50%"><img alt="Every connected session on your servers, by account" src="docs/screenshots/remote-control-overview.png"><br><sub>Everything that's connected, by account.</sub></td>
-    <td width="50%"><img alt="A desktop profile with the sessions running on its account" src="docs/screenshots/desktop-remote-control.png"><br><sub>A desktop profile, with the sessions on its account.</sub></td>
-  </tr>
-</table>
+**Your Mac too.** Each Claude profile on your Mac can run Remote Control servers the same way, in as many
+folders as you like (Claude Desktop stops at 6), and they come back after a restart. *Share this Mac* lets
+Conductor on another Mac add this one as a host.
 
 **Signing in.** Adding a profile to a server, or switching its account, opens Claude's usual sign-in
 page in your Mac's browser. You sign in there and paste the code back into the app. No ssh, no browser on
 the server, no copying long links out of a terminal.
 
-**Changing a profiles's account.** *Switch account…* on the profile stops its sessions, signs it in as
-the other account, and resumes them. If your browser was still signed in to the old account, the app notices
-and tells you, rather than quietly switching you to the same one.
-
 <p align="center">
-  <img alt="Switching FOAWA to another account: its two sessions stop and come back under the new one" src="docs/screenshots/switch-account.png" width="720">
+  <img alt="Switching FOAWA to another account" src="docs/screenshots/switch-account.png" width="720">
 </p>
 
-**When Claude Code updates.** It updates itself on the server, but a running session keeps the old
-version until it restarts. The app marks those sessions in amber, and *Restart all* brings them back on
-the new version, in the same conversations.
+**When Claude Code updates.** It updates itself on the server, but a running Remote Control server keeps
+the old version until it restarts. The app marks those servers, and *Restart to update* brings them back
+on the new version.
 
-<p align="center">
-  <img alt="Two running sessions marked Restart to update, and Restart all · 2 to update" src="docs/screenshots/remote-update-alert.png" width="720">
-</p>
-
-**When something's stuck.** Sometimes a session stops at a question before it gets going. You can see
-its tmux window right in the app and answer it there, or open it in Terminal over ssh.
-
-**Splitting a profile up.** You can also move a session to another profile on the same server, from the
-session's ⋯ menu. The transcript, subagents, file history and plans go with it, and project memory is
-merged, with you deciding about notes both sides changed. Claude Code doesn't officially support moving
-sessions, so this works with its files as they're laid out today, with backups along the way. To change
-the account a whole profile uses, switching is the better choice.
-
-<table>
-  <tr>
-    <td width="50%"><img alt="Moving a session to another project" src="docs/screenshots/remote-move-session.png"><br><sub>Moving a session: it stops first, and anything replaced is backed up.</sub></td>
-    <td width="50%"><img alt="Archived sessions" src="docs/screenshots/remote-archived.png"><br><sub>Old sessions can be archived, compressed, and restored later.</sub></td>
-  </tr>
-</table>
+**When something's stuck.** Sometimes a server stops at a question before it gets going, such as whether
+to trust its folder. You can see its tmux window right in the app and answer it there, or open it in
+Terminal over ssh.
 
 ## Let Claude do it
 
-The app is also an MCP server, so you can ask Claude Desktop or Claude Code to do any of this: *"restart
-everything on xjopa1 that's waiting on an update"*, *"what's the brain session stuck on?"*, *"switch foawa
-to my work account"*. Claude starts the server itself when it needs it, so the app doesn't even have to be
-open.
+The app is also an MCP server, so you can ask Claude Desktop or Claude Code to do any of this: *"which
+Remote Control servers are on xjopa1?"*, *"start one for foawa in /www/site"*, *"what's the vb4 server
+stuck on?"*, *"switch foawa to my work account"*. Claude starts the server itself when it needs it, so
+the app doesn't even have to be open.
 
 To set it up, go to **Settings → MCP server** and click *Add to my Claude profiles*. Or add it by hand:
 
@@ -187,12 +155,12 @@ apps.
 ## Built on ai-profiles
 
 This started as a fork of [ai-profiles](https://github.com/bartekczyz/ai-profiles) by Bartek Czyż, the
-macOS app for running several Claude accounts side by side, and it still does everything ai-profiles does.
+macOS app for running several Claude accounts side by side. It keeps ai-profiles' per-account Claude apps,
+and leaves out the rest (usage, the session browser, ChatGPT) to stay about Remote Control.
 Like ai-profiles, it's MIT-licensed and keeps its copyright notice (see [LICENSE](LICENSE)).
 
-It's up to date with ai-profiles 1.4.0, whose Sessions panel (list, move, archive and restore a profile's
-sessions on this Mac) grew out of #50 below. Changes on the Mac side are proposed
-upstream, one pull request each:
+It branched from ai-profiles 1.4.0. Changes on the Mac side were proposed upstream, one pull request
+each:
 
 | PR | What it adds | Status |
 |---|---|---|
@@ -204,15 +172,6 @@ upstream, one pull request each:
 | [#53](https://github.com/bartekczyz/ai-profiles/pull/53) | The account a profile is signed in under | merged |
 | [#61](https://github.com/bartekczyz/ai-profiles/pull/61) | Claude's Dock icon says what it costs Cowork | merged |
 | [#63](https://github.com/bartekczyz/ai-profiles/pull/63) | Apps start without the config home ai-profiles was started with | merged |
-
-<details>
-<summary><b>Something worth knowing about the Claude desktop app</b></summary>
-
-If the desktop app can't find the transcript one of its session records points to, it doesn't drop the
-record. It quietly starts a new, empty session under it. That's how a session seems to "disappear" after a
-profile's launcher is rebuilt: the record stays, but the history doesn't. When this app moves a session,
-it moves the record together with the transcript, so that can't happen here.
-</details>
 
 ## Building from source
 
@@ -235,5 +194,4 @@ on the machine itself.
 
 To run the tests, use `cargo test` and `cargo clippy --all-targets -- -D warnings` in
 `apps/ai-profiles/src-tauri`, and `pnpm test` in `apps/ai-profiles`. On Node 25 and later, vitest needs
-`NODE_OPTIONS=--no-experimental-webstorage`. One test, *"shows the authoritative Codex reset count 2"*,
-fails on upstream's `main` too.
+`NODE_OPTIONS=--no-experimental-webstorage`.
